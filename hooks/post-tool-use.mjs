@@ -54,26 +54,30 @@ if (!action) respond({});
 const { text, exit } = readResponse(event.tool_response);
 // Under the lock and re-read: this hook fires while the agent is running its own cb
 // commands, and an unguarded load-modify-save between them loses whichever wrote first.
-withLock(root, () => {
-  state = load(root);
-  state.log.push({
-  at: new Date().toISOString(),
-  event: "observation",
-  state: state.state,
-  tool,
-  command: action,
-  exit,
-  // The tail rather than the whole: what a person checking a claim needs is the summary
-  // line, and a megabyte of build output in a state file makes the file unreadable. Capped
-  // by bytes as well as lines, because one five-megabyte line is still one line.
-  tail: text.split("\n").filter(Boolean).slice(-8).join("\n").slice(-2000),
-  // No fingerprint here. This runs after every tool call, and computing one cost a full
-  // `git diff` each time, which is a second on a large repository. What actually needs a
-  // fingerprint (an experiment, a gate, a verification) records its own.
-});
-  if (state.log.length > 500) state.log.splice(0, state.log.length - 500);
-  save(state, root);
-});
+try {
+  withLock(root, () => {
+    state = load(root);
+    state.log.push({
+      at: new Date().toISOString(),
+      event: "observation",
+      state: state.state,
+      tool,
+      command: action,
+      exit,
+      // The tail rather than the whole: what a person checking a claim needs is the summary
+      // line, and a megabyte of build output in a state file makes the file unreadable. Capped
+      // by bytes as well as lines, because one five-megabyte line is still one line.
+      tail: text.split("\n").filter(Boolean).slice(-8).join("\n").slice(-2000),
+      // No fingerprint here. This runs after every tool call, and computing one cost a full
+      // `git diff` each time, which is a second on a large repository. What actually needs a
+      // fingerprint (an experiment, a gate, a verification) records its own.
+    });
+    if (state.log.length > 500) state.log.splice(0, state.log.length - 500);
+    save(state, root);
+  });
+} catch (error) {
+  respond({ systemMessage: `circuit-breaker could not record that run. ${error.message.trim()}` });
+}
 
 const open = state.hypotheses.filter((h) => h.status === "open").map((h) => h.id);
 respond({
