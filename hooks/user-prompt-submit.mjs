@@ -8,7 +8,7 @@
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { CB, load, diffHash } from "../lib/controller.mjs";
+import { CB, load, diffHash, sessionOpen } from "../lib/controller.mjs";
 import { readHook, respond, rootFor } from "./io.mjs";
 
 const CB_BIN = fileURLToPath(new URL("../bin/cb", import.meta.url));
@@ -16,11 +16,13 @@ const event = await readHook();
 const root = rootFor(event);
 const prompt = String(event.prompt ?? "").trim();
 
-// A line that is nothing but the word, anywhere in the prompt. Anchoring on the whole
-// prompt meant "do the thing\nSUSPEND" was inert, and SUSPEND is the emergency brake.
-// "suspend the animation" is still a sentence about a product and is still ignored.
-const WORD = /^(SUSPEND|RESUME|VERIFY|STATUS|REFUTE|REJECT)(?:[ \t]+(H\d+))?$/;
-const match = prompt.split(/\r?\n/).map((line) => WORD.exec(line.trim())).find(Boolean);
+if (!sessionOpen(root)) respond({});
+
+// SUSPEND is the emergency brake, so it works on any line. The rest must be the whole prompt,
+// or a pasted log with STATUS on a line of its own would replace what was asked.
+const match = /^[ \t]*SUSPEND[ \t]*\r?$/m.test(prompt)
+  ? [prompt, "SUSPEND"]
+  : /^(RESUME|VERIFY|STATUS|REFUTE|REJECT)(?:[ \t]+(H\d+))?$/.exec(prompt);
 if (!match) respond({});
 
 const [, word, id] = match;

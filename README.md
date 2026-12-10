@@ -98,8 +98,9 @@ likely" are not evidence states.
 
 ## Protocol words
 
-Typed as a whole prompt, six words are protocol rather than prose. "Suspend the animation"
-is a sentence about your product and is ignored.
+With a session open, six words are protocol rather than prose. `SUSPEND` works on a line of
+its own anywhere in a prompt. The others must be the whole prompt, so a log you paste cannot
+trigger them. "Suspend the animation" is a sentence about your product and is ignored.
 
 | Word | Effect |
 |---|---|

@@ -54,6 +54,17 @@ function cb(dir, args, { expect = 0 } = {}) {
   }
 }
 
+/** What the prompt hook says to a prompt. */
+function submit(dir, prompt) {
+  const hook = fileURLToPath(new URL("../hooks/user-prompt-submit.mjs", import.meta.url));
+  return execFileSync(process.execPath, [hook], {
+    encoding: "utf8",
+    input: JSON.stringify({ prompt, cwd: dir }),
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+  });
+}
+
 const HYPOTHESIS = [
   "hypothesis", "add",
   "--claim", "per-file snapshots retain TypeScript programs",
@@ -84,6 +95,25 @@ describe("a project nobody has started a session in", () => {
     assert.equal(cb(dir, ["check", "--tool", "Edit", "--path", "source.txt"], { expect: 2 }).code, 2);
     cb(dir, ["end"]);
     assert.equal(cb(dir, ["check", "--tool", "Edit", "--path", "source.txt"]).code, 0);
+  });
+
+  it("is_not_opened_by_any_command_but_init", () => {
+    const bare = repo().dir;
+    try {
+      const words = [["transition", "suspended"], ["transition", "observe"], ["transition", "resume"],
+        ["end"], ["acknowledge", "H1"], ["interrupt"], ["reproduce", "--command", "ls"], ["scratch", "*.log"],
+        ["gate", "build", "--result", "pass"], HYPOTHESIS, ["hypothesis", "reject", "H1"],
+        ["experiment", "record", "--hypothesis", "H1"]];
+      for (const args of words) {
+        assert.match(cb(bare, args, { expect: 1 }).stderr, /no session is open/, args.join(" "));
+      }
+      for (const word of ["SUSPEND", "RESUME", "VERIFY", "STATUS", "REFUTE H1", "REJECT H1"]) {
+        assert.equal(submit(bare, word), "", word);
+      }
+      assert.equal(fs.existsSync(path.join(bare, ".claude")), false);
+    } finally {
+      fs.rmSync(bare, { recursive: true, force: true });
+    }
   });
 });
 
@@ -329,6 +359,15 @@ describe("suspension, which has to survive being asked for mid-thought", () => {
     assert.match(cb(dir, ["status"]).stdout, /STATE: SUSPENDED \(suspended from EXPERIMENT\)/);
     assert.equal(cb(dir, ["check", "--tool", "Bash", "--command", "node ./bench.mjs"], { expect: 2 }).code, 2);
     assert.match(cb(dir, ["transition", "resume"]).stdout, /EXPERIMENT/);
+  });
+
+  it("is_asked_for_on_any_line_and_nothing_else_is", () => {
+    for (const prompt of ["Fix the log\nSTATUS\nthen go on", "FAIL\n  VERIFY\r\nok", "suspend the animation", "SUSPEND the animation"]) {
+      assert.equal(submit(dir, prompt), "", prompt);
+    }
+    assert.match(submit(dir, " STATUS\n"), /STATE: EXPERIMENT/);
+    assert.match(submit(dir, "stop what you are doing\r\n  SUSPEND \r\nplease"), /SUSPENDED/);
+    assert.match(cb(dir, ["status"]).stdout, /STATE: SUSPENDED/);
   });
 });
 
