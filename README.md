@@ -53,7 +53,7 @@ claude plugin marketplace update circuit-breaker
 | PATCH | One change for one confirmed cause | Yes | Any | Any |
 | VERIFY | The original reproduction, then the matrix | No | Diagnostics | Drive it |
 | SUSPENDED | Nothing; the state is kept | No | Read-only | Read only |
-| DONE | Report the evidence and the unknowns | No | Read-only | Read only |
+| DONE | Report the evidence and the unknowns | No | Read-only, and committing | Read only |
 
 "Diagnostics" means running code without changing source: a benchmark, a test suite, `curl`.
 "Drive it" means the browser may be navigated and clicked.
@@ -184,7 +184,11 @@ stopping a consequence the ledger keeps.
 ## Verification
 
 A completion claim is a claim about a specific tree, so a verification records the diff hash
-it ran against and goes stale the moment the tree moves.
+it ran against and goes stale the moment a file changes.
+
+To commit a fix, finish first: `cb transition done`, then `git add` and `git commit`. That
+changes no file, so it stays verified. `DONE` needs what stopping needs: the critical gates
+passed, or tried and honestly recorded `unknown`, and no gate recorded `fail`.
 
 | Gate | Critical | Answered by |
 |---|---|---|

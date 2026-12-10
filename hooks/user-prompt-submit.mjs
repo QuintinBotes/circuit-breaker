@@ -8,7 +8,7 @@
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { CB, load, diffHash, sessionOpen } from "../lib/controller.mjs";
+import { CB, load, sessionOpen, treeOf } from "../lib/controller.mjs";
 import { readHook, respond, rootFor } from "./io.mjs";
 
 const CB_BIN = fileURLToPath(new URL("../bin/cb", import.meta.url));
@@ -114,7 +114,7 @@ switch (word) {
       grounding +
       `FALSIFIER THE IMPLEMENTER OFFERED: ${claim.falsifier}\n` +
       `EVIDENCE ON RECORD:\n${evidence || "  none"}\n` +
-      `TREE: ${diffHash(root)}\n\n` +
+      `TREE: ${treeOf(state, root)}\n\n` +
       `Report its verdict verbatim, then record it: ` +
       `${CB} hypothesis verdict ${claim.id} --verdict <what it returned> ` +
       `--unresolved "<what it could not settle>". FALSIFIED and UNSUPPORTED reject the ` +
