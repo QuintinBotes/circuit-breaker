@@ -5,13 +5,14 @@
 // is that process and a test of the functions alone would not catch an argument this file
 // spells differently from the way the hook spells it.
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { withLock } from "../lib/controller.mjs";
 
 // A developer's global git hooks would otherwise run on every commit these tests make.
 process.env.GIT_CONFIG_GLOBAL = os.devNull;
@@ -1695,6 +1696,62 @@ describe("a refusal you can paste", () => {
     const refused = cb(dir, ["transition", "experiment"], { expect: 1 });
     assert.match(refused.stderr, /H1, H2/);
     assert.match(refused.stderr, /hypothesis ground <id> --cites/);
+  });
+});
+
+describe("the lock on the ledger", () => {
+  let dir;
+  beforeEach(() => { dir = repo().dir; cb(dir, ["init"]); });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const lock = () => path.join(dir, ".claude", "circuit-breaker", "lock");
+
+  it("is_let_go_of_when_a_command_is_refused", () => {
+    cb(dir, ["transition", "patch"], { expect: 1 });
+    assert.equal(fs.existsSync(lock()), false);
+  });
+
+  it("loses_nothing_when_commands_race_after_a_refusal", async () => {
+    cb(dir, ["transition", "patch"], { expect: 1 });
+    const add = () => new Promise((resolve, reject) => execFile(
+      process.execPath, [CB, ...HYPOTHESIS], { env: { ...process.env, CLAUDE_PROJECT_DIR: dir } },
+      (error, stdout) => (error ? reject(error) : resolve(stdout.trim())),
+    ));
+    const ids = await Promise.all(Array.from({ length: 8 }, add));
+    assert.equal(new Set(ids).size, 8, ids.join(" "));
+    assert.equal(JSON.parse(cb(dir, ["status", "--json"]).stdout).hypotheses.length, 8);
+  });
+
+  it("refuses_rather_than_carrying_on_without_it", () => {
+    fs.mkdirSync(lock());
+    let ran = false;
+    assert.throws(() => withLock(dir, () => { ran = true; }, 50), /another command is holding/);
+    assert.equal(ran, false);
+    assert.equal(fs.existsSync(lock()), true, "somebody else's lock is theirs to release");
+  });
+
+  it("is_taken_by_every_command_that_writes", async () => {
+    // As a fresh process meets it: a lock held for the whole of its wait.
+    fs.mkdirSync(lock());
+    const run = (args) => new Promise((resolve) => execFile(
+      process.execPath, [CB, ...args], { env: { ...process.env, CLAUDE_PROJECT_DIR: dir } },
+      (error, stdout, stderr) => resolve(stderr),
+    ));
+    const refusals = await Promise.all([
+      run(["reproduce", "--command", "npm test"]), run(["scratch", "*.log"]), run([...HYPOTHESIS]),
+    ]);
+    for (const refusal of refusals) assert.match(refusal, /another command is holding/);
+  });
+
+  it("is_not_needed_to_read", () => {
+    fs.mkdirSync(lock());
+    for (const args of [["status"], ["hypothesis", "list"], ["experiment"], ["scratch"]]) cb(dir, args);
+  });
+
+  it("leaves_no_trace_in_a_project_with_no_session", () => {
+    const bare = repo().dir;
+    cb(bare, ["hypothesis", "list"]);
+    assert.equal(fs.existsSync(path.join(bare, ".claude")), false);
+    fs.rmSync(bare, { recursive: true, force: true });
   });
 });
 
