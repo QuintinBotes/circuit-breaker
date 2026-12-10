@@ -59,8 +59,9 @@ must cb transition experiment
 expect "a run in EXPERIMENT is recorded" 'that run is recorded' "$(hook post-tool-use.mjs "$(bash_tool 'npm test')")"
 expect "in the ledger" '12 passed' "$(cb status --json)"
 failed_run=$(printf '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"./repro.sh"},"error":"Exit code 3\\nboom","is_interrupt":false,"cwd":"%s"}' "$D")
-expect "so is one that fails" 'recorded \(exit 3\)' "$(hook post-tool-use.mjs "$failed_run")"
-must cb experiment record --hypothesis H1 --command "node bench.js" --exit 0 --classification supports
+expect "so is one that fails" 'recorded as R2 \(exit 3\)' "$(hook post-tool-use.mjs "$failed_run")"
+must cb experiment record --hypothesis H1 --run R1 --classification supports
+must cb reproduce --command ./repro.sh
 must cb hypothesis confirm H1
 must cb transition patch --hypothesis H1
 silent "the same edit, after the discipline, is permitted" "$(hook pre-tool-use.mjs "$(tool Write)")"
@@ -74,7 +75,11 @@ out=$(hook stop.mjs "$(stop_event true)")
 expect "the second time running it says so instead of blocking" 'stopping with the verification unmet' "$out"
 
 must cb transition verify
-must cb gate reproduction --result pass --evidence "./repro exits 0"
+out=$(cb gate unit --result pass 2>&1)
+expect "a gate nothing was run for does not pass" 'nothing on record shows unit passing' "$out"
+hook post-tool-use.mjs "$(bash_tool 'npm test')" >/dev/null
+hook post-tool-use.mjs "$(bash_tool './repro.sh')" >/dev/null
+must cb gate reproduction --result pass --evidence "./repro.sh exits 0"
 must cb gate unit --result pass --evidence "12 passed"
 silent "finishing after recording the gates is allowed" "$(hook stop.mjs "$(stop_event)")"
 
@@ -90,7 +95,8 @@ expect "a claim that blames the runtime has to be grounded first" 'H2 blames som
 
 must cb hypothesis ground H2 --undocumented "searched the v8 release notes and the bug tracker"
 must cb transition experiment
-must cb experiment record --hypothesis H2 --command "node --expose-gc bench.js" --exit 0 --classification supports
+hook post-tool-use.mjs "$(bash_tool 'node --expose-gc bench.js')" >/dev/null
+must cb experiment record --hypothesis H2 --classification supports
 must cb hypothesis confirm H2
 must cb hypothesis verdict H2 --verdict PLAUSIBLE --unresolved "the allocator was never measured"
 expect "an uncited one is not patched until a person says so" 'until a person types' "$(cb transition patch --hypothesis H2 2>&1)"

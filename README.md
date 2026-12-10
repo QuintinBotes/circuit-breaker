@@ -75,26 +75,27 @@ cb hypothesis list | confirm <id> | reject <id>
 cb hypothesis ground <id> --cites <c> | --undocumented <text>
 cb hypothesis verdict <id> --verdict FALSIFIED|UNSUPPORTED|PLAUSIBLE|SUPPORTED \
                           [--unresolved <text>]
-cb experiment record --hypothesis <id> --command <cmd> --exit <n> \
-                     --classification supports|falsifies|inconclusive [--artifact <path>]
+cb experiment record --hypothesis <id> --classification supports|falsifies|inconclusive \
+                     [--run <id> | --command <cmd>] [--exit <n>] [--artifact <path>]
 cb transition <state> [--hypothesis <id>]
-cb gate <id> --result pass|fail|unknown [--evidence <text>]
+cb gate <id> --result pass|fail|unknown [--run <id>] [--evidence <text>]
 cb reproduce --command <cmd>         # name the symptom check; runnable in any state
 cb scratch [<glob>]                  # paths whose churn is not a change
 cb check-stop [--message <report>]   # 0 supported, 3 honestly unverified, 2 unsupported
 ```
 
-Three more are a person's to type, and the gate refuses them to the agent in every spelling:
+Four more are a person's to type, and the gate refuses them to the agent in every spelling:
 
 ```sh
 cb acknowledge <id>                  # permit a patch for an uncited external claim
+cb confirm <gate> --result pass|fail # say what only a person can see
 cb interrupt [--hypothesis <id>]     # stop the session where it stands
 cb end                               # close the session
 ```
 
 Two rules the CLI enforces on its own: `hypothesis confirm` is refused unless an experiment
-supports it, and `--classification` takes only those three words. "Interesting" and "seems
-likely" are not evidence states.
+supports it, and an experiment is refused unless something ran. `--classification` takes only
+those three words. "Interesting" and "seems likely" are not evidence states.
 
 ## Protocol words
 
@@ -205,6 +206,19 @@ The reproduction gate is answered by exercising the symptom in the form it was r
 browser driven for a UI hang, the request made for a bad response, the command run for a
 build failure, the benchmark at real scale for a performance target. `EXPERIMENT` and
 `VERIFY` permit the tools that do this, including browser MCP tools, `curl` and Playwright.
+
+A pass has to rest on something that ran. The plugin records each command the agent runs,
+with its exit code, and numbers them `R1`, `R2` and so on:
+
+- `gate --result pass` needs a run that exited 0, in `VERIFY`, on the tree as it is now. It
+  takes the latest, or the one named with `--run`.
+- `npm test | tail` does not count: that exit code is `tail`'s. `set -o pipefail` fixes it.
+- The reproduction gate needs the command named with `cb reproduce`, seen failing before the
+  fix and passing after. Where no command shows the symptom, driving the browser counts.
+- `review` needs the skeptic's verdict on the cause being fixed.
+- Anything only a person can see, they confirm: `cb confirm <gate> --result pass`.
+
+`experiment record` takes its command and exit code from a run in the same way.
 
 A gate nothing can answer is `unknown`, which is a legitimate result and must reach the user.
 There is no score, because a percentage hides exactly the row a reader needs.
