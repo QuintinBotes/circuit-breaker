@@ -23,12 +23,8 @@ export async function readHook() {
 }
 
 /**
- * The project this event is about.
- *
- * The event's `cwd` is a hint and not the answer: the controller resolves it to the
- * repository root, so a session started at the top is the same session a tool call made
- * from a subdirectory sees. Resolved the one way, here, so the hooks and `bin/cb` can
- * never disagree about which state file they mean.
+ * The project this event is about. Resolved the one way, so the hooks and `bin/cb` can never
+ * disagree about which state file they mean.
  */
 export function rootFor(event) {
   return projectDir(event?.cwd);
