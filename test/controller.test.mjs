@@ -1875,6 +1875,21 @@ describe("a command the scanner used to read as text", () => {
     'echo "a\\"" ; rm x',
     // Single quotes mean nothing inside "${ }", so a scan that honours them loses its place.
     "echo \"${x:-'}\"; rm f; echo '}\"' \\'",
+    // A `#` that is part of a word starts no comment.
+    "echo {#; rm x",
+    "echo a}#; rm x",
+    'echo ""#; rm x',
+    "echo ''\\\n#; rm x",
+    "echo {\\\n#; rm x",
+    "echo $(case x in x) rm x;; esac)",
+    'echo "$(case x in x) rm x;; esac)"',
+    'echo "$(ca\\\nse x in x) rm x;; esac)"',
+    "echo x > /tmp/$(echo ../..)$PWD/src",
+    "echo x > /tmp/${x:-../..}$PWD/src",
+    'echo x > "/tmp/"$(echo ../..)/src',
+    "echo x > /tmp/{a,../src}",
+    'echo x > "/tmp/a /../../src"',
+    'echo ${x:-"a}"; rm x; echo "b"}',
   ];
 
   it("is_judged_wherever_it_hides", () => {
@@ -1893,6 +1908,8 @@ describe("a command the scanner used to read as text", () => {
     for (const command of [
       "echo '$(rm x)'", 'echo "\\$(rm x)"', "ls # rm x", "# look around\nls -la", "grep 'a#b' f",
       'echo "$(ls | wc -l) files"', 'echo "${x:-none}"', "echo $((1+2))", "cat a | \\\n  grep b",
+      'echo "${x:-"a b"}"', 'echo ${x:+"a"}', "echo a > /tmp/out.txt", "ls 2>/dev/null", "{ ls; } # rm x", "case x in x) ls;; esac",
+      'grep "in case it fails" f',
       'echo "$(git log -1 --format="%h (%s)")"',
     ]) {
       assert.equal(allowed("OBSERVE", command), true, command);
