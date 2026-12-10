@@ -241,7 +241,9 @@ is read:
 - A construct the lexer will not vouch for, such as a heredoc, is refused and says so
   rather than being skimmed and waved through.
 - MCP tools are judged by their verb, so `mcp__filesystem__write_file` is a mutation
-  wherever it comes from.
+  wherever it comes from, and allowed only where an edit is.
+- `Monitor` runs a command, which is read as a Bash one is. PowerShell cannot be read yet,
+  so it is refused outside `PATCH`.
 
 ## Awkward corners, and what to do about them
 

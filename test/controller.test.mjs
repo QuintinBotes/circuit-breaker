@@ -856,6 +856,52 @@ describe("a tool the gate has never heard of", () => {
       assert.equal(cb(dir, ["check", "--tool", tool]).code, 0, tool);
     }
   });
+
+  it("writes_only_where_an_edit_may_be_made", () => {
+    const writes = [
+      "mcp__filesystem__write_file", "mcp__github__create_pull_request", "mcp__x__delete_repo",
+      "mcp__x__writeFile", "mcp__x__replace_in_file", "mcp__x__fork_repository",
+      "mcp__x__send_message", "mcp__x__deploy", "mcp__slack__slack_send_message",
+      "mcp__x__find_and_replace", "mcp__x__get_or_create_user", "mcp__x__notion-update-page",
+      "PowerShell",
+    ];
+    const cause = { hypotheses: [{ id: "H1", status: "confirmed" }], activeFix: { hypothesis: "H1" } };
+    const ask = (state, tool) => judge({ state, ...cause }, { tool, command: "rm -rf src" }).allow;
+    for (const tool of writes) {
+      for (const state of ["OBSERVE", "HYPOTHESIZE", "EXPERIMENT", "VERIFY", "SUSPENDED", "DONE"]) {
+        assert.equal(ask(state, tool), false, `${tool} in ${state}`);
+      }
+      for (const state of ["INACTIVE", "PATCH"]) assert.ok(ask(state, tool), `${tool} in ${state}`);
+    }
+  });
+
+  it("reads_anywhere_and_drives_the_application_where_things_are_measured", () => {
+    const ask = (state, tool) => judge({ state }, { tool }).allow;
+    for (const tool of ["mcp__github__get_commit", "mcp__x__list_updates", "mcp__x__getPullRequest",
+                        "mcp__x__search_posts", "mcp__github__pull_request_read"]) {
+      assert.ok(ask("OBSERVE", tool), tool);
+    }
+    for (const tool of ["mcp__playwright__browser_run_code", "mcp__chrome-devtools__upload_file",
+                        "mcp__playwright__browser_click", "mcp__claude-in-chrome__form_input", "mcp__db__run_query"]) {
+      for (const state of ["EXPERIMENT", "VERIFY"]) assert.ok(ask(state, tool), `${tool} in ${state}`);
+    }
+    for (const tool of ["mcp__db__run_query", "mcp__chrome-devtools__upload_file"]) {
+      assert.equal(ask("OBSERVE", tool), false, tool);
+    }
+  });
+
+  it("has_its_command_read_when_it_has_one", () => {
+    const ask = (command) => judge({ state: "OBSERVE" }, { tool: "Monitor", command }).allow;
+    assert.equal(ask("rm -rf src"), false);
+    assert.equal(ask("until grep -q ready log; do rm x; done"), false);
+    assert.ok(ask("tail -f app.log | grep ERROR"));
+  });
+
+  it("reaches_the_gate", () => {
+    const { hooks } = JSON.parse(fs.readFileSync(new URL("../hooks/hooks.json", import.meta.url), "utf8"));
+    const matcher = new RegExp(`^(${hooks.PreToolUse[0].matcher})$`);
+    for (const tool of ["Bash", "PowerShell", "Monitor", "mcp__x__y", "Edit"]) assert.match(tool, matcher);
+  });
 });
 
 describe("the five things the workflow sweep said were awkward", () => {
