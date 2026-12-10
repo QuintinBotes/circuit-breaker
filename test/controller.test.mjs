@@ -515,7 +515,7 @@ describe("the controller's own CLI, in the form an agent is actually told to use
   before(() => { dir = repo().dir; cb(dir, ["init"]); });
   after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  const CB_PATH = fileURLToPath(new URL("../bin/cb", import.meta.url));
+  const CB_PATH = fileURLToPath(new URL("../bin/cb", import.meta.url)).replaceAll(path.sep, "/");
   const allowed = (command) => cb(dir, ["check", "--tool", "Bash", "--command", command]).code;
   const denied = (command) =>
     cb(dir, ["check", "--tool", "Bash", "--command", command], { expect: 2 }).code;
@@ -639,7 +639,7 @@ describe("the holes a split-and-take-the-first-word gate could not see", () => {
   });
 
   it("holds_the_cb_guard_against_a_rename_a_symlink_and_a_wrapper", () => {
-    const CB_PATH = fileURLToPath(new URL("../bin/cb", import.meta.url));
+    const CB_PATH = fileURLToPath(new URL("../bin/cb", import.meta.url)).replaceAll(path.sep, "/");
     const link = path.join(dir, "breaker");
     fs.symlinkSync(CB_PATH, link);
     for (const c of [`env node ${CB_PATH} end`, `true & node ${CB_PATH} end`,
@@ -948,7 +948,7 @@ describe("the two commands that grant something, attacked", () => {
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  const CB_PATH = fileURLToPath(new URL("../bin/cb", import.meta.url));
+  const CB_PATH = fileURLToPath(new URL("../bin/cb", import.meta.url)).replaceAll(path.sep, "/");
 
   it("will_not_let_a_write_be_called_a_reproduction", () => {
     // `reproduce` lifts "no running code in OBSERVE". It must never lift "no writing", or
@@ -1219,7 +1219,7 @@ describe("patching a cause that blames someone else", () => {
   });
 
   it("keeps_the_acknowledgement_out_of_the_agents_hands_in_every_spelling", () => {
-    const CB_PATH = fileURLToPath(new URL("../bin/cb", import.meta.url));
+    const CB_PATH = fileURLToPath(new URL("../bin/cb", import.meta.url)).replaceAll(path.sep, "/");
     const denied = (command) =>
       cb(dir, ["check", "--tool", "Bash", "--command", command], { expect: 2 }).code;
     assert.equal(denied("cb acknowledge H1"), 2);
