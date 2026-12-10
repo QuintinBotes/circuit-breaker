@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { withLock } from "../lib/controller.mjs";
+import { judge, withLock } from "../lib/controller.mjs";
 
 // A developer's global git hooks would otherwise run on every commit these tests make.
 // Spelled this way on Windows too: Git there cannot open Node's os.devNull.
@@ -1807,6 +1807,68 @@ describe("what a run leaves in the ledger", () => {
   it("is_told_about_by_both_events", () => {
     const { hooks } = JSON.parse(fs.readFileSync(new URL("../hooks/hooks.json", import.meta.url), "utf8"));
     assert.deepEqual(hooks.PostToolUseFailure, hooks.PostToolUse);
+  });
+});
+
+describe("a command the scanner used to read as text", () => {
+  const allowed = (state, command) => judge(
+    { state, hypotheses: [], scratch: [], reproduction: null, activeFix: null },
+    { tool: "Bash", command, root: os.tmpdir() },
+  ).allow;
+
+  const HIDDEN = [
+    "# look around\nrm -rf src",
+    "ls\n# it's a trap\nrm -rf src",
+    'echo "$(rm -rf src)"',
+    'echo "`rm -rf src`"',
+    "echo ${x:-$(rm -rf src)}",
+    'echo "${x:-`rm -rf src`}"',
+    'echo "$(echo "$(rm x)")"',
+    "echo $(ls # )\nrm x\n)",
+    "echo $(( a[$(rm x)] ))",
+    "echo $((rm x); ls)",
+    'echo "a\\"" ; rm x',
+    // Single quotes mean nothing inside "${ }", so a scan that honours them loses its place.
+    "echo \"${x:-'}\"; rm f; echo '}\"' \\'",
+    // A `#` that is part of a word starts no comment.
+    "echo {#; rm x",
+    "echo a}#; rm x",
+    'echo ""#; rm x',
+    "echo ''\\\n#; rm x",
+    "echo {\\\n#; rm x",
+    "echo $(case x in x) rm x;; esac)",
+    'echo "$(case x in x) rm x;; esac)"',
+    'echo "$(ca\\\nse x in x) rm x;; esac)"',
+    "echo x > /tmp/$(echo ../..)$PWD/src",
+    "echo x > /tmp/${x:-../..}$PWD/src",
+    'echo x > "/tmp/"$(echo ../..)/src',
+    "echo x > /tmp/{a,../src}",
+    'echo x > "/tmp/a /../../src"',
+    'echo ${x:-"a}"; rm x; echo "b"}',
+  ];
+
+  it("is_judged_wherever_it_hides", () => {
+    for (const command of HIDDEN) assert.equal(allowed("OBSERVE", command), false, command);
+  });
+
+  it("cannot_be_the_one_that_closes_the_session", () => {
+    for (const command of [
+      "# x\ncb end", 'echo "$(cb end)"', "echo `cb end`", "echo ${x:-$(cb end)}", "c\\\nb end",
+    ]) {
+      for (const state of ["OBSERVE", "PATCH"]) assert.equal(allowed(state, command), false, `${state}: ${command}`);
+    }
+  });
+
+  it("is_still_text_when_it_is_text", () => {
+    for (const command of [
+      "echo '$(rm x)'", 'echo "\\$(rm x)"', "ls # rm x", "# look around\nls -la", "grep 'a#b' f",
+      'echo "$(ls | wc -l) files"', 'echo "${x:-none}"', "echo $((1+2))", "cat a | \\\n  grep b",
+      'echo "${x:-"a b"}"', 'echo ${x:+"a"}', "echo a > /tmp/out.txt", "ls 2>/dev/null", "{ ls; } # rm x", "case x in x) ls;; esac",
+      'grep "in case it fails" f',
+      'echo "$(git log -1 --format="%h (%s)")"',
+    ]) {
+      assert.equal(allowed("OBSERVE", command), true, command);
+    }
   });
 });
 
