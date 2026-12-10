@@ -955,7 +955,8 @@ describe("a tool the gate has never heard of", () => {
       "mcp__filesystem__write_file", "mcp__github__create_pull_request", "mcp__x__delete_repo",
       "mcp__x__writeFile", "mcp__x__replace_in_file", "mcp__x__fork_repository",
       "mcp__x__send_message", "mcp__x__deploy", "mcp__slack__slack_send_message",
-      "mcp__x__find_and_replace", "mcp__x__get_or_create_user", "mcp__x__notion-update-page",
+      "mcp__atlassian__executeWrite", "mcp__atlassian__transitionJiraIssue", "mcp__drive__share_file",
+      "mcp__github__dismiss_notification", "mcp__x__find_and_replace", "mcp__x__get_or_create_user", "mcp__x__notion-update-page",
       "PowerShell",
     ];
     const cause = { hypotheses: [{ id: "H1", status: "confirmed" }], activeFix: { hypothesis: "H1" } };
@@ -971,14 +972,17 @@ describe("a tool the gate has never heard of", () => {
   it("reads_anywhere_and_drives_the_application_where_things_are_measured", () => {
     const ask = (state, tool) => judge({ state }, { tool }).allow;
     for (const tool of ["mcp__github__get_commit", "mcp__x__list_updates", "mcp__x__getPullRequest",
-                        "mcp__x__search_posts", "mcp__github__pull_request_read"]) {
+                        "mcp__x__search_posts", "mcp__github__pull_request_read",
+                        "mcp__atlassian__executeRead"]) {
       assert.ok(ask("OBSERVE", tool), tool);
     }
     for (const tool of ["mcp__playwright__browser_run_code", "mcp__chrome-devtools__upload_file",
-                        "mcp__playwright__browser_click", "mcp__claude-in-chrome__form_input", "mcp__db__run_query"]) {
+                        "mcp__playwright__browser_click", "mcp__claude-in-chrome__form_input", "mcp__db__run_query",
+                        "mcp__github__run_workflow", "mcp__chrome-devtools__navigate_page"]) {
       for (const state of ["EXPERIMENT", "VERIFY"]) assert.ok(ask(state, tool), `${tool} in ${state}`);
     }
-    for (const tool of ["mcp__db__run_query", "mcp__chrome-devtools__upload_file"]) {
+    for (const tool of ["mcp__db__run_query", "mcp__chrome-devtools__upload_file",
+                        "mcp__playwright__browser_click"]) {
       assert.equal(ask("OBSERVE", tool), false, tool);
     }
   });
