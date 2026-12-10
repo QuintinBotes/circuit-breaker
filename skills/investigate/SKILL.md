@@ -22,7 +22,7 @@ The states, and what each one is for:
 | PATCH | One change, for one confirmed cause | Yes | Any | Any |
 | VERIFY | The original reproduction, driven for real, then the matrix | No | Diagnostics | Drive it |
 | SUSPENDED | Nothing; the state is preserved | No | Read-only | Read only |
-| DONE | Report the evidence and what is still unknown | No | Read-only | Read only |
+| DONE | Report the evidence and what is still unknown; commit | No | Read-only, `git add`, `git commit` | Read only |
 
 "Diagnostics" means a command may run code without changing source: a benchmark, a test
 suite, `curl`. "Drive it" means the browser may be navigated and clicked, which is how a UI
