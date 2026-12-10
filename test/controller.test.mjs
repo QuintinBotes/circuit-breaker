@@ -854,7 +854,7 @@ describe("a claim, which has to rest on something that ran", () => {
     cb(dir, ["transition", "experiment"]);
     assert.match(ran(dir, "./bench", 3), /recorded as R1 \(exit 3\)/);
     assert.match(ran(dir, "./other"), /recorded as R2 \(exit 0\)/);
-    ran(dir, `node ${CB} status`);
+    ran(dir, `node "${CB}" status`);
     record(["--run", "R1"]);
     assert.deepEqual([last().run, last().command, last().exit], ["R1", "./bench", 3]);
     record([]);
