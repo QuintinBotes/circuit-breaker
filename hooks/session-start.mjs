@@ -15,8 +15,8 @@ const root = rootFor(event);
 let state;
 try {
   state = load(root);
-} catch {
-  respond({});
+} catch (error) {
+  respond({ systemMessage: `circuit-breaker: ${error.message} Until then, no tool call is permitted here.` });
 }
 
 const open = state.state !== "INACTIVE";

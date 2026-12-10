@@ -25,9 +25,8 @@ try {
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
       permissionDecisionReason:
-        `circuit-breaker cannot read this project's session: ${error.message}. Until that ` +
-        `is repaired nothing here can be judged, so nothing is permitted. Ask for the state ` +
-        `file at .claude/circuit-breaker/state.json to be fixed or removed.`,
+        `circuit-breaker cannot read this project's session: ${error.message} Until then ` +
+        `nothing here can be judged, so nothing is permitted. Ask for it to be closed.`,
     },
   });
 }

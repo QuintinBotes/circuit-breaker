@@ -8,7 +8,7 @@
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { CB, load, sessionOpen, treeOf } from "../lib/controller.mjs";
+import { CB, load, treeOf } from "../lib/controller.mjs";
 import { readHook, respond, rootFor } from "./io.mjs";
 
 const CB_BIN = fileURLToPath(new URL("../bin/cb", import.meta.url));
@@ -16,14 +16,20 @@ const event = await readHook();
 const root = rootFor(event);
 const prompt = String(event.prompt ?? "").trim();
 
-if (!sessionOpen(root)) respond({});
-
 // SUSPEND is the emergency brake, so it works on any line. The rest must be the whole prompt,
 // or a pasted log with STATUS on a line of its own would replace what was asked.
 const match = /^[ \t]*SUSPEND[ \t]*\r?$/m.test(prompt)
   ? [prompt, "SUSPEND"]
   : /^(RESUME|VERIFY|STATUS|REFUTE|REJECT)(?:[ \t]+(H\d+))?$/.exec(prompt);
 if (!match) respond({});
+
+let state;
+try {
+  state = load(root);
+} catch (error) {
+  respond({ systemMessage: `circuit-breaker: ${error.message}` });
+}
+if (state.state === "INACTIVE") respond({});
 
 const [, word, id] = match;
 const cb = (...args) => {
@@ -86,7 +92,6 @@ switch (word) {
   }
   case "REFUTE": {
     if (!id) respond({});
-    const state = load(root);
     const claim = state.hypotheses.find((h) => h.id === id);
     if (!claim) respond({ systemMessage: `circuit-breaker: no hypothesis ${id}` });
     const evidence = state.experiments

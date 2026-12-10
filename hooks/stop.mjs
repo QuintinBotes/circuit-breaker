@@ -14,8 +14,8 @@ const root = rootFor(event);
 let state;
 try {
   state = load(root);
-} catch {
-  respond({});
+} catch (error) {
+  respond({ systemMessage: `circuit-breaker: ${error.message} Until then, nothing claimed here has been checked.` });
 }
 
 const verdict = judgeStop(state, root, { lastMessage: event.last_assistant_message });
