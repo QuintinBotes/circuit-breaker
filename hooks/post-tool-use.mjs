@@ -23,23 +23,27 @@ try {
 if (state.state !== "EXPERIMENT" && state.state !== "VERIFY") respond({});
 
 /**
- * The result, as the field Claude Code actually sends.
+ * The result, from whichever of the two events carried it.
  *
- * `tool_response` is an object for most tools. Bash returns stdout, stderr and an
- * interrupted flag, so the shape is unpacked rather than stringified, or the record reads
- * "[object Object]" and the evidence this hook exists to keep is lost.
+ * Claude Code sends a Bash command that succeeded as PostToolUse, with no exit code, and one
+ * that failed as PostToolUseFailure, with the code at the front of `error`. Some commands
+ * exit non-zero without failing (a grep that matched nothing) and some have not finished (a
+ * background run). Those come back as `null`, which is not the same as zero.
  */
-function readResponse(response) {
-  if (response === null || response === undefined) return { text: "", exit: null };
+function readResult({ hook_event_name: name, tool_name: tool, tool_input: input, ...event }) {
+  if (name === "PostToolUseFailure") {
+    const text = String(event.error ?? "");
+    const code = /^Exit code (\d+)/.exec(text);
+    return { text, exit: code ? Number(code[1]) : event.is_interrupt ? 130 : null };
+  }
+  const response = event.tool_response ?? "";
   if (typeof response === "string") return { text: response, exit: null };
   const text = [response.stdout, response.stderr, response.output, response.content]
     .filter((part) => typeof part === "string" && part)
     .join("\n");
-  const exit =
-    typeof response.exitCode === "number" ? response.exitCode
-    : typeof response.exit_code === "number" ? response.exit_code
-    : response.interrupted ? 130
-    : null;
+  const unfinished =
+    input?.run_in_background || response.backgroundTaskId || response.returnCodeInterpretation;
+  const exit = response.interrupted ? 130 : tool !== "Bash" || unfinished ? null : 0;
   return { text: text || JSON.stringify(response).slice(0, 2000), exit };
 }
 
@@ -51,7 +55,7 @@ const command = event.tool_input?.command ?? "";
 const action = command || (classifyTool(tool) === "diagnostic" ? tool : "");
 if (!action) respond({});
 
-const { text, exit } = readResponse(event.tool_response);
+const { text, exit } = readResult(event);
 // Under the lock and re-read: this hook fires while the agent is running its own cb
 // commands, and an unguarded load-modify-save between them loses whichever wrote first.
 try {
@@ -82,7 +86,7 @@ try {
 const open = state.hypotheses.filter((h) => h.status === "open").map((h) => h.id);
 respond({
   hookSpecificOutput: {
-    hookEventName: "PostToolUse",
+    hookEventName: event.hook_event_name === "PostToolUseFailure" ? "PostToolUseFailure" : "PostToolUse",
     additionalContext:
       state.state === "EXPERIMENT"
         ? `circuit-breaker: that run is recorded${exit === null ? "" : ` (exit ${exit})`}. It ` +

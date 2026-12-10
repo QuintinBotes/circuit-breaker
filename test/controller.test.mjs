@@ -1756,6 +1756,60 @@ describe("the lock on the ledger", () => {
   });
 });
 
+describe("what a run leaves in the ledger", () => {
+  const HOOK = fileURLToPath(new URL("../hooks/post-tool-use.mjs", import.meta.url));
+  let dir;
+  beforeEach(() => {
+    dir = repo().dir;
+    cb(dir, ["init"]);
+    cb(dir, ["transition", "hypothesize"]);
+    cb(dir, ["transition", "experiment"]);
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  /** The hook, on a payload in the shape Claude Code 2.1.341 was seen to send. */
+  const ran = (payload) => {
+    const out = execFileSync(process.execPath, [HOOK], {
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm test" }, cwd: dir, ...payload }),
+      encoding: "utf8",
+      env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+    });
+    const log = JSON.parse(cb(dir, ["status", "--json"]).stdout).log;
+    return { out: JSON.parse(out), entry: log[log.length - 1] };
+  };
+  const ok = (extra = {}) => ({
+    hook_event_name: "PostToolUse",
+    tool_response: { stdout: "ok", stderr: "", interrupted: false, isImage: false, noOutputExpected: false, ...extra },
+  });
+
+  it("keeps_a_command_that_failed_with_its_exit_code", () => {
+    const { out, entry } = ran({
+      hook_event_name: "PostToolUseFailure", error: "Exit code 3\nboom", is_interrupt: false,
+    });
+    assert.equal(entry.event, "observation");
+    assert.equal(entry.exit, 3);
+    assert.match(entry.tail, /boom/);
+    assert.equal(out.hookSpecificOutput.hookEventName, "PostToolUseFailure");
+  });
+
+  it("calls_a_command_that_succeeded_exit_zero", () => {
+    assert.equal(ran(ok()).entry.exit, 0);
+  });
+
+  it("does_not_call_one_that_was_stopped_or_has_not_finished_a_success", () => {
+    assert.equal(ran(ok({ interrupted: true })).entry.exit, 130);
+    assert.equal(ran({ hook_event_name: "PostToolUseFailure", error: "stopped", is_interrupt: true }).entry.exit, 130);
+    assert.equal(ran(ok({ backgroundTaskId: "b1" })).entry.exit, null);
+    assert.equal(ran({ ...ok(), tool_input: { command: "npm test", run_in_background: true } }).entry.exit, null);
+    assert.equal(ran(ok({ returnCodeInterpretation: "No matches found" })).entry.exit, null);
+  });
+
+  it("is_told_about_by_both_events", () => {
+    const { hooks } = JSON.parse(fs.readFileSync(new URL("../hooks/hooks.json", import.meta.url), "utf8"));
+    assert.deepEqual(hooks.PostToolUseFailure, hooks.PostToolUse);
+  });
+});
+
 describe("the manifests", () => {
   it("agree_on_the_version", () => {
     const read = (rel) => JSON.parse(fs.readFileSync(new URL(rel, import.meta.url), "utf8"));
