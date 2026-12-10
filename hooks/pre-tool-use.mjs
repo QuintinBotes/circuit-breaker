@@ -87,7 +87,7 @@ try {
   verdict = judge(state, {
     tool: event.tool_name,
     command: typeof input.command === "string" ? input.command : "",
-    path: input.file_path ?? input.notebook_path ?? "",
+    path: String(input.file_path ?? input.notebook_path ?? input.path ?? ""),
     root,
   });
 } catch (error) {

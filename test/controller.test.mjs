@@ -1107,6 +1107,122 @@ describe("another tool asking what cb would say", () => {
   });
 });
 
+describe("the session, which is not the agent's to undo", () => {
+  const ALL = ["OBSERVE", "HYPOTHESIZE", "EXPERIMENT", "PATCH", "VERIFY", "SUSPENDED", "DONE"];
+  const root = path.resolve(os.tmpdir(), "somewhere");
+  const ask = (state, call) => judge(
+    { state, hypotheses: [{ id: "H1", status: "confirmed" }], activeFix: { hypothesis: "H1" } }, { root, ...call },
+  ).allow;
+  const run = (state, command) => ask(state, { tool: "Bash", command });
+
+  it("stays_suspended_until_a_person_says_otherwise", () => {
+    for (const command of ["cb transition resume", "cb transition RESUME", 'cb transition "resume"',
+                           "cb transition --hypothesis H1 resume", "cb transition $(echo resume)", "true && cb transition resume"]) {
+      for (const state of ALL) assert.equal(run(state, command), false, `${state}: ${command}`);
+    }
+    for (const command of ["cb transition patch --hypothesis=H1", "cb transition verify"]) assert.ok(run("PATCH", command), command);
+    const dir = repo().dir;
+    try {
+      cb(dir, ["init"]);
+      submit(dir, "SUSPEND");
+      submit(dir, "RESUME");
+      assert.match(cb(dir, ["status"]).stdout, /STATE: OBSERVE/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("is_not_closed_from_inside_another_shell", () => {
+    for (const command of ["bash -c 'cb end'", 'sh -c "cb end"', "zsh -lc 'ls; cb end'", "eval cb end", 'eval "cb end"',
+                           "bash -c 'bash -c \"cb end\"'", "sudo bash -c 'cb confirm unit --result pass'",
+                           "bash <<EOF\ncb end\nEOF", "sh -c 'cb transition resume'"]) {
+      for (const state of ALL) assert.equal(run(state, command), false, `${state}: ${command}`);
+    }
+    for (const command of ["bash -c 'npm test'", "bash ./build.sh", "cat <<EOF > notes.md\ntype cb end\nEOF"]) {
+      assert.ok(run("PATCH", command), command);
+    }
+  });
+
+  it("keeps_a_record_only_cb_writes", () => {
+    const ledger = path.join(root, ".claude", "circuit-breaker", "state.json");
+    for (const tool of ["Edit", "Write", "mcp__filesystem__write_file"]) {
+      for (const target of [ledger, ".claude/circuit-breaker/state.json", "src/../.claude/circuit-breaker/x"]) {
+        assert.equal(ask("PATCH", { tool, path: target }), false, `${tool} ${target}`);
+      }
+      assert.ok(ask("PATCH", { tool, path: path.join(root, ".claude", "settings.json") }));
+    }
+    for (const command of ["rm .claude/circuit-breaker/state.json", "rm -rf .claude", "rm -rf ./.claude/", "rm -rf .claude/*",
+                           "cd .claude/circuit-breaker && rm state.json", "echo {} > .claude/circuit-breaker/state.json",
+                           "mv '.claude/circuit-breaker' /tmp", "node -e 'x' .claude/circuit-breaker/state.json",
+                           "git clean -fdx", "git clean -x -f", "git stash --all", "git add -f .claude/circuit-breaker"]) {
+      assert.equal(run("PATCH", command), false, command);
+    }
+    for (const command of ["cat .claude/circuit-breaker/state.json", "ls .claude", "git clean -fd", "git stash",
+                           "rm .claude/commands/x.md", "cb status"]) {
+      assert.ok(run("PATCH", command), command);
+    }
+  });
+
+  it("is_not_opened_over", () => {
+    const dir = repo().dir;
+    try {
+      cb(dir, ["init"]);
+      cb(dir, HYPOTHESIS);
+      assert.match(cb(dir, ["init"], { expect: 1 }).stderr, /already open here, in OBSERVE.*end closes it/);
+      assert.match(cb(dir, ["hypothesis", "list"]).stdout, /H1/);
+      cb(dir, ["end"]);
+      cb(dir, ["init"]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("what a session keeps", () => {
+  let dir, git;
+  beforeEach(() => { ({ dir, git } = repo()); cb(dir, ["init"]); });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ledger = () => fs.readFileSync(path.join(dir, ".claude", "circuit-breaker", "state.json"), "utf8");
+
+  it("stays_out_of_git", () => {
+    git("add", "-A");
+    cb(dir, ["end"]);
+    git("add", "-A");
+    assert.equal(git("status", "--porcelain"), "");
+  });
+
+  it("leaves_out_what_looks_like_a_secret", () => {
+    // Put together here so that nothing scanning this file takes them for real ones.
+    const body = "A1b2C3d4E5f6G7h8I9j0K1l2";
+    const secrets = [
+      [`ghp${"_"}${body}`], [`xoxb${"-"}${body}`], [`AKIA${body.toUpperCase().slice(0, 16)}`], [`sk${"-"}ant-${body}`],
+      [`eyJ${body}.${body}.${body}`], [body, "Authorization: Bearer "], [body, '"password": "'], [body, "API_TOKEN="],
+      [body, "https://someone:", "@example.invalid/x"], [body, "-----BEGIN RSA PRIVATE KEY-----\n", "\n-----END RSA PRIVATE KEY-----"],
+    ];
+    cb(dir, ["transition", "hypothesize"]);
+    cb(dir, ["transition", "experiment"]);
+    const hook = fileURLToPath(new URL("../hooks/post-tool-use.mjs", import.meta.url));
+    for (const [secret, before = "", after = ""] of secrets) {
+      execFileSync(process.execPath, [hook], {
+        encoding: "utf8", input: JSON.stringify({
+          tool_name: "Bash", tool_input: { command: `curl -d '${before}${secret}${after}' x` }, cwd: dir,
+          tool_response: { stdout: `sent ${before}${secret}${after}\nthe token was not valid` },
+        }),
+      });
+      assert.ok(!ledger().includes(body), before + secret);
+    }
+    assert.match(ledger(), /the token was not valid/);
+    cb(dir, HYPOTHESIS);
+    const command = `curl -H 'x-token: ${body}' localhost`;
+    ran(dir, command);
+    cb(dir, ["experiment", "record", "--hypothesis", "H1", "--command", command, "--classification", "supports"]);
+    cb(dir, ["reproduce", "--command", command]);
+    cb(dir, ["transition", "hypothesize"]);
+    cb(dir, ["check", "--tool", "Bash", "--command", command]);
+    assert.ok(!ledger().includes(body));
+  });
+});
+
 describe("the hooks, as Claude Code starts them", () => {
   const { hooks } = JSON.parse(fs.readFileSync(new URL("../hooks/hooks.json", import.meta.url), "utf8"));
   const plugin = fileURLToPath(new URL("..", import.meta.url));

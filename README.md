@@ -256,9 +256,10 @@ is read:
 - `$( )` and backticks are judged as the command lines they are.
 - `sed -i`, `perl -i`, `find -delete`, `awk` with its own redirect, and `git config` that
   sets rather than gets are writes, despite reading in their other forms.
-- `cb end` and re-`init` are refused to the agent in every spelling, including
-  `node "<path>/bin/cb" end`, a renamed symlink, and behind a wrapper. They are the two
-  ways out rather than through.
+- `cb end`, `init` over an open session, undoing a `SUSPEND` and editing the session file are
+  refused to the agent in every state, including as `node "<path>/bin/cb" end`, through a
+  renamed symlink, behind a wrapper or inside `bash -c`. They are ways out rather than
+  through.
 - Wrappers are stripped to the command they run, so `env rm -rf src` is `rm`, not `env`.
 - A construct the lexer will not vouch for, such as a heredoc, is refused and says so
   rather than being skimmed and waved through.
@@ -269,6 +270,14 @@ is read:
   milliseconds and needs nothing to work, not even Node.
 - `Monitor` runs a command, which is read as a Bash one is. PowerShell cannot be read yet,
   so it is refused outside `PATCH`.
+
+## What is stored
+
+A session is one file, `.claude/circuit-breaker/state.json`, beside copies of any you have
+closed. It holds the hypotheses, the experiments and the gates, and for each command run in
+`EXPERIMENT` and `VERIFY` the command and the last eight lines it printed. What looks like a
+token, key or password is taken out first, but a likeness is all it can go on. The directory
+ignores itself, so `git add -A` leaves it behind. Nothing is sent anywhere.
 
 ## For other tools
 
