@@ -81,7 +81,8 @@ cb transition <state> [--hypothesis <id>]
 cb gate <id> --result pass|fail|unknown [--run <id>] [--evidence <text>]
 cb reproduce --command <cmd>         # name the symptom check; runnable in any state
 cb scratch [<glob>]                  # paths whose churn is not a change
-cb check-stop [--message <report>]   # 0 supported, 3 honestly unverified, 2 unsupported
+cb check --tool <name> | --kind command|write|read|other [--command <cmd>] [--path <p>]
+cb check-stop [--message <report>]   # may this session finish?
 ```
 
 Four more are a person's to type, and the gate refuses them to the agent in every spelling:
@@ -264,6 +265,41 @@ is read:
 - `Monitor` runs a command, which is read as a Bash one is. PowerShell cannot be read yet,
   so it is refused outside `PATCH`.
 
+## For other tools
+
+`cb check` says whether an action is permitted and `cb check-stop` whether the work may be
+called finished. Ask for `--json`, and send the question as JSON with `--stdin` so that no
+shell changes it on the way:
+
+```sh
+echo '{"kind":"command","command":"rm -rf src"}' | cb check --json --stdin
+# {"schema":"circuit-breaker.check/1","permitted":false,"state":"OBSERVE","reason":"...",
+#  "session":"/path/to/state.json","pendingInterrupt":null}
+
+echo '{"message":"the final report"}' | cb check-stop --json --stdin
+# {"schema":"circuit-breaker.check-stop/1","outcome":"unsupported","missing":["..."],
+#  "verifiedAt":null,"treeNow":"..."}
+```
+
+| | |
+|---|---|
+| `kind` | `command` (with `command`), `write`, `read` or `other`. Or `tool`, a Claude Code tool name, with `command` or `path` |
+| `session` | The session file, or `null` when no session is open and nothing is enforced |
+| `pendingInterrupt` | Set when a person ran `cb interrupt` and the agent has not been told. Claude Code's hook tells it and clears it |
+| `outcome` | `verified`, `no-change`, `unverified-and-said-so`, `unverified-not-said` or `unsupported` |
+
+| Exit | `check` | `check-stop` |
+|---|---|---|
+| 0 | Permitted | `verified`, `no-change` or `unverified-and-said-so` |
+| 1 | The question made no sense | The same |
+| 2 | Not permitted, or the session cannot be read | `unsupported` |
+| 3 | | `unverified-not-said` |
+
+Within a `schema` version, fields may be added but not removed or changed, and the exit codes
+stay as they are. `cb status --json` carries a `schema` too, but past that it is the session
+file as it stands, whose `version` is 2 and may change in any release. The sentences in
+`reason` and `missing` are for reading, not matching.
+
 ## Awkward corners, and what to do about them
 
 **Reproduce before you have a theory.** Running code is denied in `OBSERVE`, so name the
@@ -290,9 +326,8 @@ cannot reach back and excuse a change the gates were never run against.
 
 **A bug that never reproduces.** `reproduction` is a critical gate and an honest `unknown`
 is not a pass, but it is not a dead end either. Record it with evidence, and the session may
-finish as long as the report says plainly that the work is not verified and why.
-`cb check-stop` exits 3 for that case, distinct from 2, which means the claim is simply
-unsupported.
+finish as long as the report says plainly that the work is not verified and why. Until it
+does, `cb check-stop` exits 3, distinct from 2, which means the claim is simply unsupported.
 
 **An investigation that changes nothing.** `OBSERVE` and `EXPERIMENT` both lead to `VERIFY`,
 so "I looked, and nothing needs changing" can still put its evidence on the record.
