@@ -13,6 +13,11 @@ import path from "node:path";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+// A developer's global git hooks would otherwise run on every commit these tests make.
+// Spelled this way on Windows too: Git there cannot open Node's os.devNull.
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+process.env.GIT_CONFIG_SYSTEM = "/dev/null";
+
 const CB = fileURLToPath(new URL("../bin/cb", import.meta.url));
 
 /** A real repository with one commit, so `git diff HEAD` has something to say. */
@@ -1691,5 +1696,12 @@ describe("a refusal you can paste", () => {
     const refused = cb(dir, ["transition", "experiment"], { expect: 1 });
     assert.match(refused.stderr, /H1, H2/);
     assert.match(refused.stderr, /hypothesis ground <id> --cites/);
+  });
+});
+
+describe("the manifests", () => {
+  it("agree_on_the_version", () => {
+    const read = (rel) => JSON.parse(fs.readFileSync(new URL(rel, import.meta.url), "utf8"));
+    assert.equal(read("../package.json").version, read("../.claude-plugin/plugin.json").version);
   });
 });
