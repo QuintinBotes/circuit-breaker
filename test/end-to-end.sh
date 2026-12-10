@@ -58,6 +58,8 @@ must cb transition hypothesize
 must cb transition experiment
 expect "a run in EXPERIMENT is recorded" 'that run is recorded' "$(hook post-tool-use.mjs "$(bash_tool 'npm test')")"
 expect "in the ledger" '12 passed' "$(cb status --json)"
+failed_run=$(printf '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"./repro.sh"},"error":"Exit code 3\\nboom","is_interrupt":false,"cwd":"%s"}' "$D")
+expect "so is one that fails" 'recorded \(exit 3\)' "$(hook post-tool-use.mjs "$failed_run")"
 must cb experiment record --hypothesis H1 --command "node bench.js" --exit 0 --classification supports
 must cb hypothesis confirm H1
 must cb transition patch --hypothesis H1
@@ -107,7 +109,7 @@ for script in $(grep -o 'hooks/[a-z-]*\.mjs' "$H/hooks.json" | sort -u); do
   if [ -f "$PLUGIN/$script" ]; then echo "ok    hooks.json: $script exists"
   else echo "FAIL  hooks.json names $script, which does not exist"; failed=1; fi
 done
-for event in PreToolUse PostToolUse UserPromptSubmit Stop SessionStart; do
+for event in PreToolUse PostToolUse PostToolUseFailure UserPromptSubmit Stop SessionStart; do
   expect "hooks.json registers $event" "\"$event\"" "$(cat "$H/hooks.json")"
 done
 
