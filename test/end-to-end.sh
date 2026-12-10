@@ -19,7 +19,7 @@ failed=0
 cb() { node "$PLUGIN/bin/cb" "$@"; }
 # A hook that crashes says nothing on stdout, which is also how it allows. Claude Code lets
 # the tool run either way, so a crash is marked here or it would pass for a decision.
-hook() { printf '%s' "$2" | node "$H/$1" || echo "CRASHED: $1"; }
+hook() { printf '%s' "$2" | sh "$H/run.sh" "${1%.mjs}" || echo "CRASHED: $1"; }
 
 # expect <what> <pattern> <output>: the output has to contain the pattern.
 expect() {
@@ -41,7 +41,7 @@ REPORT='STATE: PATCH\nOBSERVATIONS: the cache grows\nHYPOTHESES: H1\nDISCONFIRMI
 stop_event() { printf '{"hook_event_name":"Stop","stop_hook_active":'"${1:-false}"',"last_assistant_message":"%s","cwd":"%s"}' "$REPORT" "$D"; }
 
 silent "with no session, an edit is permitted" "$(hook pre-tool-use.mjs "$(tool Write)")"
-expect "the start of a session says where the CLI is" 'bin/cb' "$(hook session-start.mjs "{\"cwd\":\"$D\"}")"
+expect "the start of a session says where the CLI is" 'bin/cb' "$(printf '{"cwd":"%s"}' "$D" | node "$H/session-start.mjs")"
 
 must cb init
 out=$(hook pre-tool-use.mjs "$(tool Write)")
@@ -111,7 +111,7 @@ silent "once" "$(hook pre-tool-use.mjs "$(tool Read)")"
 
 
 # What hooks.json names has to exist, or the hook is a crash Claude Code ignores.
-for script in $(grep -o 'hooks/[a-z-]*\.mjs' "$H/hooks.json" | sort -u); do
+for script in $(sed -nE 's#.*run\.sh\\" ([a-z-]+)".*#hooks/\1.mjs#p; s#.*(hooks/[a-z-]+\.mjs).*#\1#p' "$H/hooks.json" | sort -u); do
   if [ -f "$PLUGIN/$script" ]; then echo "ok    hooks.json: $script exists"
   else echo "FAIL  hooks.json names $script, which does not exist"; failed=1; fi
 done

@@ -23,6 +23,8 @@ From here Claude can read, but not edit. To earn an edit it has to record a hypo
 a falsifier, run an experiment, and classify the result. To finish, it has to verify against
 the current tree. `cb end` closes the session and hands the project back.
 
+It needs Node 20 and Claude Code 2.1.295 or later, and Git Bash on Windows.
+
 Check the install with `claude plugin details circuit-breaker`: 4 skills, 1 agent, 5 hooks.
 
 ### The `cb` command
@@ -262,6 +264,9 @@ is read:
   rather than being skimmed and waved through.
 - MCP tools are judged by their verb, so `mcp__filesystem__write_file` is a mutation
   wherever it comes from, and allowed only where an edit is.
+- Every tool call passes the gate. If the gate itself crashes or times out while a session is
+  open, Claude Code 2.1.295 or later refuses the call. With no session open it costs a few
+  milliseconds and needs nothing to work, not even Node.
 - `Monitor` runs a command, which is read as a Bash one is. PowerShell cannot be read yet,
   so it is refused outside `PATCH`.
 
