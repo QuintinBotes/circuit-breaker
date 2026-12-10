@@ -5,7 +5,7 @@
 // agent that writes "this confirms the leak" into the same place the exit code lives has
 // made its conclusion unfalsifiable by the next reader.
 
-import { CB, classifyTool, load, onlyCb, save, treeOf, withLock } from "../lib/controller.mjs";
+import { CB, classifyTool, load, onlyCb, redact, save, treeOf, withLock } from "../lib/controller.mjs";
 import { readHook, respond, rootFor } from "./io.mjs";
 
 const event = await readHook();
@@ -44,7 +44,7 @@ function readResult({ hook_event_name: name, tool_name: tool, tool_input: input,
 }
 
 const tool = String(event.tool_name ?? "");
-const command = String(event.tool_input?.command ?? "");
+const command = redact(String(event.tool_input?.command ?? ""));
 // A browser or an API client answers a gate the same way a shell command does, so what it
 // did is evidence too. Without this, a UI verification leaves no trace and the matrix has
 // a row nobody can check.
