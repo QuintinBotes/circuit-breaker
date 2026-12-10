@@ -18,6 +18,7 @@ import { judge, withLock } from "../lib/controller.mjs";
 // Spelled this way on Windows too: Git there cannot open Node's os.devNull.
 process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 process.env.GIT_CONFIG_SYSTEM = "/dev/null";
+delete process.env.CLAUDE_PROJECT_DIR;
 
 const CB = fileURLToPath(new URL("../bin/cb", import.meta.url));
 
@@ -35,12 +36,12 @@ function repo() {
   return { dir, git };
 }
 
-/** `cb` as the hooks run it: a process, with the project directory set the way a hook sets it. */
+/** `cb` as the agent runs it: a process, in the project. */
 function cb(dir, args, { expect = 0 } = {}) {
   try {
     const stdout = execFileSync(process.execPath, [CB, ...args], {
       encoding: "utf8",
-      env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+      cwd: dir,
       stdio: ["ignore", "pipe", "pipe"],
     });
     assert.equal(expect, 0, `expected exit ${expect}, the command succeeded with:\n${stdout}`);
@@ -62,7 +63,7 @@ function submit(dir, prompt) {
     encoding: "utf8",
     input: JSON.stringify({ prompt, cwd: dir }),
     stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+    cwd: dir,
   });
 }
 
@@ -819,12 +820,80 @@ describe("which project a tool call belongs to", () => {
         tool_input: { file_path: path.join(outer.dir, "source.txt") },
         cwd: inner,
       });
-      const env = { ...process.env };
-      delete env.CLAUDE_PROJECT_DIR;
-      const out = execFileSync(process.execPath, [hook], { input: event, encoding: "utf8", env });
+      const out = execFileSync(process.execPath, [hook], { input: event, encoding: "utf8" });
       assert.match(out, /"permissionDecision":"deny"/);
     } finally {
       fs.rmSync(outer.dir, { recursive: true, force: true });
+    }
+  });
+
+  /** Whether an edit in `cwd` is refused, when Claude Code was started in `started`. */
+  const refused = (cwd, started) => /"deny"/.test(execFileSync(
+    process.execPath, [fileURLToPath(new URL("../hooks/pre-tool-use.mjs", import.meta.url))], {
+      encoding: "utf8",
+      input: JSON.stringify({ tool_name: "Edit", tool_input: { file_path: "x" }, cwd }),
+      env: { ...process.env, CLAUDE_PROJECT_DIR: started },
+    }));
+  const state = (dir) => /STATE: (\w+)/.exec(cb(dir, ["status"]).stdout)[1];
+
+  for (const [where, place] of [
+    ["nested", (dir) => path.join(dir, ".wt", "t1")],
+    ["sibling", (dir) => `${dir}-t1`],
+  ]) {
+    it(`keeps_a_${where}_worktree_apart_from_the_checkout_it_came_from`, () => {
+      const { dir: main, git } = repo();
+      const tree = place(main);
+      git("worktree", "add", "-q", tree, "-b", "t1");
+      const sub = path.join(tree, "src");
+      fs.mkdirSync(sub);
+      try {
+        cb(main, ["init"]);
+        for (const dir of [tree, sub]) {
+          assert.equal(state(dir), "INACTIVE");
+          assert.equal(refused(dir, main), false, "the outer session is not this worktree's");
+        }
+        cb(main, ["transition", "hypothesize"]);
+        cb(sub, ["init"]);
+        assert.equal(state(main), "HYPOTHESIZE", "the outer ledger is untouched");
+        cb(main, ["end"]);
+        for (const dir of [tree, sub]) {
+          assert.equal(state(dir), "OBSERVE");
+          assert.ok(refused(dir, main), "and a session opened here is enforced here");
+        }
+        assert.equal(refused(main, main), false);
+      } finally {
+        fs.rmSync(tree, { recursive: true, force: true });
+        fs.rmSync(main, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it("is_still_the_one_around_a_submodule_wherever_it_is_kept", () => {
+    const { dir, git } = repo();
+    const { dir: library } = repo();
+    const sub = path.join(dir, "worktrees", "lib");
+    try {
+      git("-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "worktrees/lib");
+      cb(dir, ["init"]);
+      assert.equal(state(sub), "OBSERVE");
+      assert.ok(refused(sub, dir));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(library, { recursive: true, force: true });
+    }
+  });
+
+  it("is_the_one_claude_was_started_in_when_a_cd_has_left_it", () => {
+    const { dir } = repo();
+    const sub = path.join(dir, "src");
+    fs.mkdirSync(sub);
+    try {
+      cb(dir, ["init"]);
+      assert.equal(state(sub), "OBSERVE");
+      assert.ok(refused(sub, dir));
+      assert.ok(refused(os.tmpdir(), dir), "leaving the project is not a way out of the session");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });
@@ -1803,7 +1872,7 @@ describe("the lock on the ledger", () => {
   it("loses_nothing_when_commands_race_after_a_refusal", async () => {
     cb(dir, ["transition", "patch"], { expect: 1 });
     const add = () => new Promise((resolve, reject) => execFile(
-      process.execPath, [CB, ...HYPOTHESIS], { env: { ...process.env, CLAUDE_PROJECT_DIR: dir } },
+      process.execPath, [CB, ...HYPOTHESIS], { cwd: dir },
       (error, stdout) => (error ? reject(error) : resolve(stdout.trim())),
     ));
     const ids = await Promise.all(Array.from({ length: 8 }, add));
@@ -1823,7 +1892,7 @@ describe("the lock on the ledger", () => {
     // As a fresh process meets it: a lock held for the whole of its wait.
     fs.mkdirSync(lock());
     const run = (args) => new Promise((resolve) => execFile(
-      process.execPath, [CB, ...args], { env: { ...process.env, CLAUDE_PROJECT_DIR: dir } },
+      process.execPath, [CB, ...args], { cwd: dir },
       (error, stdout, stderr) => resolve(stderr),
     ));
     const refusals = await Promise.all([
@@ -1861,7 +1930,7 @@ describe("what a run leaves in the ledger", () => {
     const out = execFileSync(process.execPath, [HOOK], {
       input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm test" }, cwd: dir, ...payload }),
       encoding: "utf8",
-      env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+      cwd: dir,
     });
     const log = JSON.parse(cb(dir, ["status", "--json"]).stdout).log;
     return { out: JSON.parse(out), entry: log[log.length - 1] };
