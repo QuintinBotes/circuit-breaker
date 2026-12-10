@@ -15,18 +15,16 @@ let state;
 try {
   state = load(root);
 } catch (error) {
-  // A state file that exists and cannot be read is a session that is open and unreadable,
-  // and the safe answer to that is no. Allowing was the old behaviour and it meant a
-  // truncated file, a permissions change, or shipping a new STATE_VERSION silently
-  // disarmed every session in flight. A project with no state file is a different thing
-  // and never reaches here: `load` returns INACTIVE for it, which permits everything.
+  // A state file that exists and cannot be read is a session that is open and unreadable.
+  // Reading stays possible, so the agent can say what is wrong.
+  if (judge({ state: "SUSPENDED" }, { tool: event.tool_name, command: event.tool_input?.command, root }).allow) respond({});
   respond({
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
       permissionDecisionReason:
         `circuit-breaker cannot read this project's session: ${error.message} Until then ` +
-        `nothing here can be judged, so nothing is permitted. Ask for it to be closed.`,
+        `nothing here can be judged, so only reading is permitted. Ask for it to be closed.`,
     },
   });
 }

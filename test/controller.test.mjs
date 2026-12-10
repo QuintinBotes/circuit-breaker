@@ -1107,6 +1107,76 @@ describe("another tool asking what cb would say", () => {
   });
 });
 
+describe("the hooks, as Claude Code starts them", () => {
+  const { hooks } = JSON.parse(fs.readFileSync(new URL("../hooks/hooks.json", import.meta.url), "utf8"));
+  const plugin = fileURLToPath(new URL("..", import.meta.url));
+  let dir;
+  beforeEach(() => { dir = repo().dir; });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  /** The hooks Claude Code would run for an event. It matches a plain list of names exactly. */
+  const matching = (event, tool = "") => hooks[event]
+    .filter(({ matcher }) => !matcher || new RegExp(/^[\w|]+$/.test(matcher) ? `^(${matcher})$` : matcher).test(tool))
+    .flatMap((group) => group.hooks);
+  const start = (hook, { cwd = dir, project = dir, env = {} } = {}) => spawnSync("sh", ["-c", hook.command], {
+    cwd, encoding: "utf8",
+    input: JSON.stringify({ tool_name: "Edit", tool_input: {}, cwd }),
+    env: { ...process.env, CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: project, ...env },
+  });
+  // A node that is there and does not work.
+  const broken = () => {
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, "node"), "#!/bin/sh\nexit 139\n", { mode: 0o755 });
+    return { PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  };
+  const unattended = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop"];
+
+  it("are_told_about_every_tool_before_it_runs", () => {
+    for (const tool of ["Bash", "PowerShell", "Monitor", "mcp__x__y", "Edit", "Read", "Grep", "Agent", "WebFetch", "NewTool"]) {
+      assert.equal(matching("PreToolUse", tool).length, 1, tool);
+    }
+    for (const tool of ["Bash", "Edit", "mcp__x__y"]) assert.equal(matching("PostToolUse", tool).length, 1, tool);
+    assert.equal(matching("PostToolUse", "Read").length, 0);
+  });
+
+  it("refuse_the_tool_call_when_they_cannot_run_and_a_session_is_open", () => {
+    cb(dir, ["init"]);
+    const [gate] = matching("PreToolUse", "Edit");
+    assert.equal(gate.onFailure, "block");
+    assert.match(start(gate).stdout, /"deny"/);
+    const { status } = start(gate, { env: broken() });
+    assert.ok(status !== 0 && status !== 2, `Claude Code calls exit ${status} a failure`);
+  });
+
+  it("do_not_even_start_node_where_no_session_is_open", () => {
+    for (const event of unattended) {
+      const { status, stdout, stderr } = start(matching(event, "Bash")[0], { env: broken() });
+      assert.deepEqual([status, stdout, stderr], [0, "", ""], event);
+    }
+  });
+
+  it("find_the_session_from_a_subdirectory_or_from_outside", () => {
+    cb(dir, ["init"]);
+    const sub = path.join(dir, "a", "b");
+    fs.mkdirSync(sub, { recursive: true });
+    const [gate] = matching("PreToolUse", "Edit");
+    assert.match(start(gate, { cwd: sub, project: "" }).stdout, /"deny"/);
+    assert.match(start(gate, { cwd: os.tmpdir() }).stdout, /"deny"/);
+  });
+
+  it("stop_an_agent_that_was_only_going_to_read", () => {
+    cb(dir, ["init"]);
+    cb(dir, ["interrupt"]);
+    const hook = matching("PreToolUse", "Read")[0];
+    const { stdout } = spawnSync("sh", ["-c", hook.command], {
+      cwd: dir, encoding: "utf8", input: JSON.stringify({ tool_name: "Read", tool_input: {}, cwd: dir }),
+      env: { ...process.env, CLAUDE_PLUGIN_ROOT: plugin },
+    });
+    assert.match(stdout, /"deny".*interrupted/);
+  });
+});
+
 describe("what is typed after a command", () => {
   let dir;
   beforeEach(() => { dir = repo().dir; cb(dir, ["init"]); });
@@ -1168,7 +1238,12 @@ describe("a session file that is damaged or old", () => {
       assert.match(cb(dir, ["check", "--tool", "Read"], { expect: 2 }).stdout, /end closes it/);
       cb(dir, ["check-stop"], { expect: 2 });
       assert.match(hook("stop", { last_assistant_message: "done" }), /"systemMessage":".*end closes it/);
-      assert.match(hook("pre-tool-use", { tool_name: "Read" }), /"deny".*end closes it/);
+      for (const call of [{ tool_name: "Edit" }, { tool_name: "Bash", tool_input: { command: "rm x" } }]) {
+        assert.match(hook("pre-tool-use", call), /"deny".*end closes it/);
+      }
+      for (const call of [{ tool_name: "Read" }, { tool_name: "Bash", tool_input: { command: "cat x" } }]) {
+        assert.equal(hook("pre-tool-use", call), "");
+      }
       for (const prompt of ["REFUTE H1", "STATUS", "SUSPEND"]) {
         assert.match(hook("user-prompt-submit", { prompt }), /"systemMessage":".*end closes it/);
       }
@@ -1389,11 +1464,6 @@ describe("a tool the gate has never heard of", () => {
     assert.ok(ask("tail -f app.log | grep ERROR"));
   });
 
-  it("reaches_the_gate", () => {
-    const { hooks } = JSON.parse(fs.readFileSync(new URL("../hooks/hooks.json", import.meta.url), "utf8"));
-    const matcher = new RegExp(`^(${hooks.PreToolUse[0].matcher})$`);
-    for (const tool of ["Bash", "PowerShell", "Monitor", "mcp__x__y", "Edit"]) assert.match(tool, matcher);
-  });
 });
 
 describe("the five things the workflow sweep said were awkward", () => {

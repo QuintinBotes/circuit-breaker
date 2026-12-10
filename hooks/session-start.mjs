@@ -16,7 +16,7 @@ let state;
 try {
   state = load(root);
 } catch (error) {
-  respond({ systemMessage: `circuit-breaker: ${error.message} Until then, no tool call is permitted here.` });
+  respond({ systemMessage: `circuit-breaker: ${error.message} Until then, only reading is permitted here.` });
 }
 
 const open = state.state !== "INACTIVE";
