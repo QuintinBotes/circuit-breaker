@@ -46,13 +46,19 @@ effect on the system under test belongs where something has said what it is for.
 | memory | no | Peak resident set and retained-object evidence |
 | review | no | The skeptic's verdict and what it left unresolved |
 
-Record each one as it is answered:
+Run the check in VERIFY, then record it. A pass takes the latest run that exited 0 on this
+tree, or the one you name, and is refused without one:
 
 ```
-cb gate reproduction --result pass --evidence "launched with 12 panes, window painted in 1.2s"
+cb gate reproduction --result pass --run R4 --evidence "launched with 12 panes, window painted in 1.2s"
 cb gate ui --result pass --evidence "clicked Save, row appeared, no console error"
 cb gate memory --result unknown --evidence "no retained-object tool on this machine"
 ```
+
+Run each check on its own. `npm test | tail` exits 0 whatever the tests did, so it counts for
+nothing; `set -o pipefail; npm test | tail` does. The reproduction has to have been seen
+failing before the fix: name it with `cb reproduce` and run it while the bug is still there.
+What only a person can see, ask them to confirm.
 
 Critical gates are binary and the Stop hook reads them. `unknown` is a legitimate answer and
 a normal one; it is not a pass, and it must reach the user rather than being rounded away.

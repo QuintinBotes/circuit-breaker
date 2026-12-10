@@ -33,14 +33,16 @@ gate gets answered. Reading a page is allowed in every state.
 Edit anything before a hypothesis has been confirmed by an experiment. Run code in OBSERVE.
 Click or navigate a browser outside EXPERIMENT and VERIFY. Write through a redirection, a
 command substitution or `sed -i` while claiming to read. Close the session yourself. Record
-evidence as "interesting". Finish with files changed and no verification against the current
+evidence as "interesting", or from a command that never ran. Finish with files changed and no verification against the current
 tree, or with a report that is not in the format below. These are not reminders; the tool
 call does not happen, and the turn does not end.
 
 ## The rules that are yours rather than the hooks'
 
 **Reproduce before you explain.** A symptom you cannot produce on demand is a symptom you
-cannot be shown to have fixed.
+cannot be shown to have fixed. `cb reproduce --command "<cmd>"` names it, and lets it run in
+any state. It has to exit with something other than 0 while the bug is there: passing after
+the fix counts only if it was seen failing before.
 
 **Write the hypothesis down before the experiment**, with its falsifier:
 

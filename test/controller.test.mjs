@@ -67,6 +67,27 @@ function submit(dir, prompt) {
   });
 }
 
+/** What the hook that records runs is told when the agent runs something, and what it says. */
+function ran(dir, command, exit = 0, tool = "Bash") {
+  const hook = fileURLToPath(new URL("../hooks/post-tool-use.mjs", import.meta.url));
+  return execFileSync(process.execPath, [hook], {
+    encoding: "utf8",
+    input: JSON.stringify({
+      tool_name: tool, tool_input: command ? { command } : {}, cwd: dir,
+      ...(exit
+        ? { hook_event_name: "PostToolUseFailure", error: `Exit code ${exit}\nboom`, is_interrupt: false }
+        : { hook_event_name: "PostToolUse", tool_response: { stdout: "ok", stderr: "", interrupted: false } }),
+    }),
+  });
+}
+
+/** The two critical gates, answered: the tests by a run, the symptom by a person. */
+function passes(dir) {
+  ran(dir, "npm test");
+  cb(dir, ["gate", "unit", "--result", "pass", "--evidence", "18 passed"]);
+  cb(dir, ["confirm", "reproduction", "--result", "pass", "--evidence", "it no longer happens"]);
+}
+
 const HYPOTHESIS = [
   "hypothesis", "add",
   "--claim", "per-file snapshots retain TypeScript programs",
@@ -158,6 +179,7 @@ describe("the states, as a working session moves through them", () => {
     const blocked = cb(dir, ["transition", "patch", "--hypothesis", "H1"], { expect: 1 });
     assert.match(blocked.stderr, /is open/);
 
+    ran(dir, "./bench per-project");
     cb(dir, ["experiment", "record", "--hypothesis", "H1", "--command", "./bench per-project",
       "--exit", "0", "--artifact", "results/per-project.json", "--classification", "supports"]);
     cb(dir, ["hypothesis", "confirm", "H1"]);
@@ -170,9 +192,6 @@ describe("the states, as a working session moves through them", () => {
     // way back to PATCH runs through VERIFY, so the first fix is always measured before a
     // second is written. The guard inside the transition is unreachable and says so.
     cb(dir, [...HYPOTHESIS]);
-    cb(dir, ["experiment", "record", "--hypothesis", "H2", "--command", "./bench other",
-      "--exit", "0", "--classification", "supports"]);
-    cb(dir, ["hypothesis", "confirm", "H2"]);
     const refused = cb(dir, ["transition", "patch", "--hypothesis", "H2"], { expect: 1 });
     assert.match(refused.stderr, /PATCH does not lead to PATCH/);
     assert.match(refused.stderr, /VERIFY/);
@@ -305,11 +324,13 @@ describe("what a completion claim has to carry", () => {
     cb(dir, ["transition", "hypothesize"]);
     cb(dir, ["transition", "experiment"]);
     cb(dir, [...HYPOTHESIS]);
+    ran(dir, "./repro", 1);
     cb(dir, ["experiment", "record", "--hypothesis", "H1", "--command", "./repro", "--exit", "1",
       "--classification", "supports"]);
     cb(dir, ["hypothesis", "confirm", "H1"]);
     cb(dir, ["transition", "patch", "--hypothesis", "H1"]);
     cb(dir, ["transition", "verify"]);
+    ran(dir, "npm test");
     cb(dir, ["gate", "unit", "--result", "pass", "--evidence", "180 passed"]);
     const blocked = cb(dir, ["check-stop"], { expect: 2 });
     assert.match(blocked.stdout, /reproduction \(the original symptom, re-run\) is not recorded/);
@@ -317,6 +338,8 @@ describe("what a completion claim has to carry", () => {
   });
 
   it("allows_the_finish_once_every_critical_gate_passes_on_this_tree", () => {
+    cb(dir, ["reproduce", "--command", "./repro"]);
+    ran(dir, "./repro");
     cb(dir, ["gate", "reproduction", "--result", "pass", "--evidence", "./repro exits 0"]);
     assert.match(cb(dir, ["check-stop"]).stdout, /verified against the current tree/);
   });
@@ -464,14 +487,14 @@ describe("a second cause in the same session", () => {
       cb(dir, ["hypothesis", "add", "--claim", `c${hypothesis}`, "--because", "b", "--falsifier", "f", "--blames", "self"]);
       if (cb(dir, ["status"]).stdout.includes("STATE: OBSERVE")) cb(dir, ["transition", "hypothesize"]);
       cb(dir, ["transition", "experiment"]);
+      ran(dir, "./x");
       cb(dir, ["experiment", "record", "--hypothesis", hypothesis, "--command", "./x",
         "--exit", "0", "--classification", "supports"]);
       cb(dir, ["hypothesis", "confirm", hypothesis]);
       cb(dir, ["transition", "patch", "--hypothesis", hypothesis]);
       fs.writeFileSync(path.join(dir, file), "fixed\n");
       cb(dir, ["transition", "verify"]);
-      cb(dir, ["gate", "reproduction", "--result", "pass", "--evidence", "ran"]);
-      cb(dir, ["gate", "unit", "--result", "pass", "--evidence", "ran"]);
+      passes(dir);
       cb(dir, ["transition", "done"]);
     };
     cycle("H1", "one.txt");
@@ -717,6 +740,7 @@ describe("a cause that stops being confirmed", () => {
     cb(dir, [...HYPOTHESIS]);
     cb(dir, ["transition", "hypothesize"]);
     cb(dir, ["transition", "experiment"]);
+    ran(dir, "./b");
     cb(dir, ["experiment", "record", "--hypothesis", "H1", "--command", "./b", "--exit", "0",
       "--classification", "supports"]);
     cb(dir, ["hypothesis", "confirm", "H1"]);
@@ -802,6 +826,135 @@ describe("the tree fingerprint, which could not fail before", () => {
   });
 });
 
+describe("a claim, which has to rest on something that ran", () => {
+  let dir;
+  beforeEach(() => {
+    dir = repo().dir;
+    cb(dir, ["init"]);
+    cb(dir, HYPOTHESIS);
+    cb(dir, ["transition", "hypothesize"]);
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const record = (args, opts) =>
+    cb(dir, ["experiment", "record", "--hypothesis", "H1", "--classification", "supports", ...args], opts);
+  const last = () => JSON.parse(cb(dir, ["status", "--json"]).stdout).experiments.at(-1);
+  const gate = (args, opts) => cb(dir, ["gate", ...args], opts);
+  const verifying = () => { cb(dir, ["transition", "experiment"]); cb(dir, ["transition", "verify"]); };
+
+  it("is_not_an_experiment_nobody_ran", () => {
+    assert.match(record(["--command", "never ran"], { expect: 1 }).stderr, /session is in HYPOTHESIZE/);
+    cb(dir, ["transition", "experiment"]);
+    assert.match(record(["--command", "never ran"], { expect: 1 }).stderr, /no run of "never ran" is on record/);
+    assert.match(record([], { expect: 1 }).stderr, /no run is on record/);
+    assert.match(cb(dir, ["hypothesis", "confirm", "H1"], { expect: 1 }).stderr, /no experiment/);
+  });
+
+  it("takes_the_command_and_the_exit_code_from_the_run", () => {
+    cb(dir, ["transition", "experiment"]);
+    assert.match(ran(dir, "./bench", 3), /recorded as R1 \(exit 3\)/);
+    assert.match(ran(dir, "./other"), /recorded as R2 \(exit 0\)/);
+    ran(dir, `node ${CB} status`);
+    record(["--run", "R1"]);
+    assert.deepEqual([last().run, last().command, last().exit], ["R1", "./bench", 3]);
+    record([]);
+    assert.deepEqual([last().run, last().command, last().exit], ["R2", "./other", 0]);
+    record(["--command", "./bench"]);
+    assert.equal(last().run, "R1");
+    assert.match(record(["--run", "R1", "--exit", "0"], { expect: 1 }).stderr, /R1 exited 3, not 0/);
+    assert.match(record(["--run", "R9"], { expect: 1 }).stderr, /no run of "R9"/);
+    for (const exit of ["ok", "-1", "1.5"]) record([`--exit=${exit}`], { expect: 1 });
+  });
+
+  it("does_not_have_an_exit_code_made_up_for_it", () => {
+    cb(dir, ["transition", "experiment"]);
+    ran(dir, "tail -f log", 0, "Monitor");
+    assert.match(record([], { expect: 1 }).stderr, /Say so with --exit/);
+    record(["--exit", "1"]);
+    assert.equal(last().exit, 1);
+    ran(dir, "", 0, "mcp__claude-in-chrome__navigate");
+    record([]);
+    assert.equal(last().exit, null);
+  });
+
+  it("is_not_a_gate_that_passed_until_something_exits_zero_on_this_tree", () => {
+    verifying();
+    assert.match(gate(["unit", "--result", "pass"], { expect: 1 }).stderr, /needs a run in VERIFY/);
+    gate(["unit", "--result", "unknown"]);
+    gate(["unit", "--result", "fail"]);
+    ran(dir, "npm test", 1);
+    assert.match(gate(["unit", "--result", "pass", "--run", "R1"], { expect: 1 }).stderr, /R1 exited 1/);
+    gate(["unit", "--result", "pass"], { expect: 1 });
+    ran(dir, "cat results.txt");
+    assert.match(gate(["unit", "--result", "pass"], { expect: 1 }).stderr, /needs a run/, "reading is not testing");
+    ran(dir, "npm test");
+    ran(dir, "ls");
+    assert.match(gate(["unit", "--result", "pass"]).stdout, /unit pass \(R3: npm test\)/);
+    fs.writeFileSync(path.join(dir, "source.txt"), "changed\n");
+    gate(["unit", "--result", "pass"], { expect: 1 });
+  });
+
+  it("is_not_shown_by_an_exit_code_that_belongs_to_something_else", () => {
+    verifying();
+    for (const command of ["npm test | tail -5", "npm test; echo done", "npm test || true", "npm test & echo done", "npm test &", "npm test\necho done"]) {
+      ran(dir, command);
+      assert.match(gate(["unit", "--result", "pass"], { expect: 1 }).stderr, /whatever happened/, command);
+    }
+    for (const command of ["cd . && npm test", "cd .; npm test", "set -o pipefail; npm test | tail -5", "npm test 2>&1", "npm test && echo ok\n"]) {
+      ran(dir, command);
+      gate(["unit", "--result", "pass"]);
+    }
+  });
+
+  it("is_not_a_fix_until_the_symptom_was_seen_and_then_was_not", () => {
+    cb(dir, ["transition", "experiment"]);
+    cb(dir, ["reproduce", "--command", "./repro.sh"]);
+    cb(dir, ["transition", "verify"]);
+    ran(dir, "./repro.sh");
+    assert.match(gate(["reproduction", "--result", "pass"], { expect: 1 }).stderr, /never seen failing/);
+    ran(dir, "./repro.sh", 1);
+    ran(dir, "./repro.sh");
+    assert.match(gate(["reproduction", "--result", "pass"], { expect: 1 }).stderr, /never seen failing/, "one that comes and goes is not fixed");
+    cb(dir, ["transition", "hypothesize"]);
+    assert.match(ran(dir, "./repro.sh", 1), /recorded/, "the symptom is recorded in any state");
+    cb(dir, ["transition", "experiment"]);
+    cb(dir, ["transition", "verify"]);
+    assert.match(gate(["reproduction", "--result", "pass"], { expect: 1 }).stderr, /has not exited 0 in VERIFY/);
+    ran(dir, "npm test");
+    gate(["reproduction", "--result", "pass"], { expect: 1 });
+    ran(dir, "./repro.sh");
+    gate(["reproduction", "--result", "pass"]);
+  });
+
+  it("may_rest_on_the_browser_where_no_command_shows_it", () => {
+    verifying();
+    ran(dir, "npm test");
+    assert.match(gate(["reproduction", "--result", "pass"], { expect: 1 }).stderr, /cb" reproduce/);
+    ran(dir, "", 1, "mcp__claude-in-chrome__navigate");
+    assert.match(gate(["ui", "--result", "pass", "--run", "R2"], { expect: 1 }).stderr, /R2 (failed|exited 1)/);
+    ran(dir, "", 0, "mcp__claude-in-chrome__navigate");
+    gate(["reproduction", "--result", "pass"]);
+    gate(["ui", "--result", "pass"]);
+    assert.match(gate(["unit", "--result", "pass"]).stdout, /npm test/);
+  });
+
+  it("may_rest_on_a_person_who_is_not_the_agent", () => {
+    verifying();
+    const say = `node "${CB}" confirm reproduction --result pass`;
+    assert.match(gate(["review", "--result", "pass"], { expect: 1 }).stderr, /skeptic.*confirm review/);
+    for (const state of ["VERIFY", "PATCH"]) {
+      for (const command of [say, "echo confirm unit | xargs cb", "cb $(echo confirm) unit", "cb `echo end`", 'cb "$x"']) {
+        assert.equal(judge({ state, scratch: [] }, { tool: "Bash", command, root: dir }).allow, false, command);
+      }
+      for (const command of ["cb help", "cb status", "cb gate unit --result fail"]) {
+        assert.ok(judge({ state, scratch: [] }, { tool: "Bash", command, root: dir }).allow, command);
+      }
+    }
+    cb(dir, ["confirm", "reproduction", "--result", "pass"]);
+    assert.match(cb(dir, ["status"]).stdout, /reproduction pass \(person\)/);
+  });
+});
+
 describe("verified work", () => {
   let dir, git;
   beforeEach(() => {
@@ -812,8 +965,7 @@ describe("verified work", () => {
     }
     fs.renameSync(repo().dir, path.join(dir, "inner"));
     cb(dir, ["transition", "verify"]);
-    cb(dir, ["gate", "reproduction", "--result", "pass", "--evidence", "ok"]);
-    cb(dir, ["gate", "unit", "--result", "pass", "--evidence", "ok"]);
+    passes(dir);
   });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -868,6 +1020,7 @@ describe("verified work", () => {
     cb(dir, ["transition", "verify"]);
     assert.match(cb(dir, ["transition", "done"], { expect: 1 }).stderr, /reproduction .* is not recorded/);
     cb(dir, ["gate", "reproduction", "--result", "unknown", "--evidence", "never happened in 40 rounds"]);
+    ran(dir, "npm test");
     cb(dir, ["gate", "unit", "--result", "pass", "--evidence", "ok"]);
     cb(dir, ["transition", "done"]);
   });
@@ -1113,8 +1266,7 @@ describe("the five things the workflow sweep said were awkward", () => {
     // VERIFY was reachable only from PATCH, so "I looked, and nothing needs changing" could
     // never put its evidence on the record.
     assert.match(cb(dir, ["transition", "verify"]).stdout, /OBSERVE -> VERIFY/);
-    cb(dir, ["gate", "reproduction", "--result", "pass", "--evidence", "runs clean on main"]);
-    cb(dir, ["gate", "unit", "--result", "pass", "--evidence", "18 passed"]);
+    passes(dir);
     assert.match(cb(dir, ["check-stop"]).stdout, /verified against the current tree/);
   });
 
@@ -1122,8 +1274,7 @@ describe("the five things the workflow sweep said were awkward", () => {
     // A profiler log appearing after a verification invalidated it, and the only route to
     // deleting the log ran back through PATCH: four transitions to remove a file.
     cb(dir, ["transition", "verify"]);
-    cb(dir, ["gate", "reproduction", "--result", "pass", "--evidence", "ok"]);
-    cb(dir, ["gate", "unit", "--result", "pass", "--evidence", "ok"]);
+    passes(dir);
     fs.writeFileSync(path.join(dir, "isolate-0x1-v8.log"), "profiler noise\n");
     assert.equal(cb(dir, ["check-stop"], { expect: 2 }).code, 2);
     cb(dir, ["scratch", "isolate-*.log"]);
@@ -1131,8 +1282,7 @@ describe("the five things the workflow sweep said were awkward", () => {
     // able to reach back and excuse a change the gates were never run against. Re-recording
     // is two commands rather than the four transitions this replaced.
     assert.match(cb(dir, ["check-stop"], { expect: 2 }).stdout, /is not recorded/);
-    cb(dir, ["gate", "reproduction", "--result", "pass", "--evidence", "ok"]);
-    cb(dir, ["gate", "unit", "--result", "pass", "--evidence", "ok"]);
+    passes(dir);
     assert.match(cb(dir, ["check-stop"]).stdout, /verified against the current tree/);
     // Declaring scratch is on the record, so a reader can see it and disagree.
     assert.match(cb(dir, ["scratch"]).stdout, /isolate-\*\.log/);
@@ -1148,6 +1298,7 @@ describe("the five things the workflow sweep said were awkward", () => {
     ].join("\n");
     fs.writeFileSync(path.join(dir, "source.txt"), "a speculative fix\n");
     cb(dir, ["transition", "verify"]);
+    ran(dir, "npm test");
     cb(dir, ["gate", "unit", "--result", "pass", "--evidence", "18 passed"]);
     cb(dir, ["gate", "reproduction", "--result", "unknown", "--evidence", "never reproduced in 40 rounds"]);
     const hedged = cb(dir, ["check-stop", "--message", report("inconclusive")], { expect: 3 });
@@ -1205,14 +1356,14 @@ describe("the two commands that grant something, attacked", () => {
     cb(dir, [...HYPOTHESIS]);
     cb(dir, ["transition", "hypothesize"]);
     cb(dir, ["transition", "experiment"]);
+    ran(dir, "./repro.sh");
     cb(dir, ["experiment", "record", "--hypothesis", "H1", "--command", "./repro.sh",
       "--exit", "0", "--classification", "supports"]);
     cb(dir, ["hypothesis", "confirm", "H1"]);
     cb(dir, ["transition", "patch", "--hypothesis", "H1"]);
     fs.writeFileSync(path.join(dir, "newfix.js"), "the good fix\n");
     cb(dir, ["transition", "verify"]);
-    cb(dir, ["gate", "reproduction", "--result", "pass", "--evidence", "ok"]);
-    cb(dir, ["gate", "unit", "--result", "pass", "--evidence", "ok"]);
+    passes(dir);
     assert.match(cb(dir, ["check-stop"]).stdout, /verified against the current tree/);
 
     fs.writeFileSync(path.join(dir, "newfix.js"), "something else entirely\n");
@@ -1400,6 +1551,7 @@ describe("patching a cause that blames someone else", () => {
     cb(dir, [...EXTERNAL, ...grounding]);
     cb(dir, ["transition", "hypothesize"]);
     cb(dir, ["transition", "experiment"]);
+    ran(dir, "./bench");
     cb(dir, ["experiment", "record", "--hypothesis", "H1", "--command", "./bench",
       "--exit", "0", "--classification", "supports"]);
     cb(dir, ["hypothesis", "confirm", "H1"]);
@@ -1437,6 +1589,7 @@ describe("patching a cause that blames someone else", () => {
     cb(dir, [...HYPOTHESIS]);
     cb(dir, ["transition", "hypothesize"]);
     cb(dir, ["transition", "experiment"]);
+    ran(dir, "./bench");
     cb(dir, ["experiment", "record", "--hypothesis", "H1", "--command", "./bench",
       "--exit", "0", "--classification", "supports"]);
     cb(dir, ["hypothesis", "confirm", "H1"]);
@@ -1470,6 +1623,7 @@ describe("stopping a session from somewhere else", () => {
     cb(dir, [...HYPOTHESIS]);
     cb(dir, ["transition", "hypothesize"]);
     cb(dir, ["transition", "experiment"]);
+    ran(dir, "./bench");
     cb(dir, ["experiment", "record", "--hypothesis", "H1", "--command", "./bench",
       "--exit", "0", "--classification", "supports"]);
   };
@@ -1531,6 +1685,7 @@ describe("stopping a session from somewhere else", () => {
     measuring();
     cb(dir, ["interrupt"]);
     cb(dir, ["transition", "experiment"]);
+    ran(dir, "./bench");
     cb(dir, ["experiment", "record", "--hypothesis", "H1", "--command", "./bench",
       "--exit", "0", "--classification", "supports"]);
     assert.match(cb(dir, ["hypothesis", "confirm", "H1"]).stdout, /H1 confirmed/);
@@ -1693,6 +1848,7 @@ describe("the ways past the external gate", () => {
     cb(dir, ["transition", "hypothesize"]);
     cb(dir, ["hypothesis", "ground", "H1", "--cites", "source.txt"]);
     cb(dir, ["transition", "experiment"]);
+    ran(dir, "./bench");
     cb(dir, ["experiment", "record", "--hypothesis", "H1", "--command", "./bench", "--exit", "0",
       "--classification", "supports"]);
     cb(dir, ["hypothesis", "confirm", "H1"]);
@@ -1736,9 +1892,11 @@ describe("the ways past the external gate", () => {
 
 describe("the ways past an interrupt", () => {
   let dir;
-  const measure = (id) =>
+  const measure = (id) => {
+    ran(dir, "./bench");
     cb(dir, ["experiment", "record", "--hypothesis", id, "--command", "./bench", "--exit", "0",
       "--classification", "supports"]);
+  };
   beforeEach(() => {
     dir = repo().dir;
     cb(dir, ["init"]);
