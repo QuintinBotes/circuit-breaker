@@ -867,6 +867,21 @@ describe("which project a tool call belongs to", () => {
     });
   }
 
+  it("is_still_the_one_around_a_submodule_wherever_it_is_kept", () => {
+    const { dir, git } = repo();
+    const { dir: library } = repo();
+    const sub = path.join(dir, "worktrees", "lib");
+    try {
+      git("-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "worktrees/lib");
+      cb(dir, ["init"]);
+      assert.equal(state(sub), "OBSERVE");
+      assert.ok(refused(sub, dir));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(library, { recursive: true, force: true });
+    }
+  });
+
   it("is_the_one_claude_was_started_in_when_a_cd_has_left_it", () => {
     const { dir } = repo();
     const sub = path.join(dir, "src");
