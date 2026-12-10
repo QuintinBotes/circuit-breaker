@@ -30,7 +30,7 @@ const cb = (...args) => {
   try {
     return execFileSync(process.execPath, [CB_BIN, ...args], {
       encoding: "utf8",
-      env: { ...process.env, CLAUDE_PROJECT_DIR: root },
+      cwd: root,
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (error) {
