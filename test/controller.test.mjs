@@ -5,7 +5,7 @@
 // is that process and a test of the functions alone would not catch an argument this file
 // spells differently from the way the hook spells it.
 
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -1024,6 +1024,161 @@ describe("verified work", () => {
     cb(dir, ["gate", "unit", "--result", "pass", "--evidence", "ok"]);
     cb(dir, ["transition", "done"]);
   });
+});
+
+describe("another tool asking what cb would say", () => {
+  let dir;
+  beforeEach(() => { dir = repo().dir; cb(dir, ["init"]); });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  /** A question as JSON on stdin, and the answer. */
+  const ask = (name, question, args = []) => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [CB, name, "--json", "--stdin", ...args], {
+      cwd: dir, encoding: "utf8", input: typeof question === "string" ? question : JSON.stringify(question),
+    });
+    return { status, stderr, ...(stdout ? JSON.parse(stdout) : {}) };
+  };
+  const file = () => path.join(fs.realpathSync(dir), ".claude", "circuit-breaker", "state.json");
+
+  it("is_told_whether_and_why_in_a_shape_that_will_not_change", () => {
+    const { reason, ...no } = ask("check", { kind: "command", command: "rm -rf src" });
+    assert.deepEqual(no, {
+      status: 2, stderr: "", schema: "circuit-breaker.check/1", permitted: false,
+      state: "OBSERVE", session: file(), pendingInterrupt: null,
+    });
+    assert.match(reason, /rm/);
+    const yes = ask("check", { kind: "command", command: "ls" });
+    assert.deepEqual([yes.status, yes.permitted], [0, true]);
+    for (const [kind, status] of [["write", 2], ["read", 0], ["other", 0]]) {
+      assert.equal(ask("check", { kind }).status, status, kind);
+    }
+    assert.equal(ask("check", { tool: "Edit", path: "source.txt" }).status, 2);
+    assert.equal(cb(dir, ["check", "--kind", "write"], { expect: 2 }).code, 2);
+  });
+
+  it("is_judged_on_exactly_the_command_it_sent", () => {
+    for (const command of ["ls\nrm x", 'echo "$(rm x)"', "--x; rm -rf src", "ls=1;rm x"]) {
+      assert.equal(ask("check", { kind: "command", command }).status, 2, command);
+    }
+  });
+
+  it("is_told_about_a_stop_somebody_asked_for", () => {
+    cb(dir, ["interrupt"]);
+    assert.equal(ask("check", { kind: "read" }).pendingInterrupt.from, "OBSERVE");
+  });
+
+  it("is_told_there_is_no_session", () => {
+    cb(dir, ["end"]);
+    const { permitted, state, session } = ask("check", { kind: "write" });
+    assert.deepEqual([permitted, state, session], [true, "INACTIVE", null]);
+    assert.equal(ask("check-stop", {}).outcome, "no-change");
+  });
+
+  it("is_refused_a_question_that_asks_nothing", () => {
+    for (const question of ["", "not json", "[]", "null", {}, { kind: "nonsense" }, { kind: "toString" },
+                            { kind: "command" }, { tool: "Bash", command: " " }, { tool: "Bash", command: ["rm"] }]) {
+      const { status, stderr } = ask("check", question);
+      assert.equal(status, 1, JSON.stringify(question));
+      assert.match(stderr, /^cb: .*\n$/);
+    }
+  });
+
+  it("can_tell_every_way_of_finishing_from_the_others", () => {
+    const finish = (message) => ask("check-stop", message ? { message } : {});
+    const report = (result) => ["STATE: DONE", "OBSERVATIONS: x", "HYPOTHESES: H1", "DISCONFIRMING TEST: x",
+      `RESULT: ${result}`, "NEXT ACTION: none", "BLOCKED BY: nothing"].join("\n");
+    assert.deepEqual([finish().status, finish().outcome], [0, "no-change"]);
+    fs.writeFileSync(path.join(dir, "source.txt"), "changed\n");
+    const { schema, outcome, missing, verifiedAt, treeNow, status } = finish();
+    assert.deepEqual([schema, outcome, verifiedAt, status], ["circuit-breaker.check-stop/1", "unsupported", null, 2]);
+    assert.ok(missing.length && treeNow);
+    cb(dir, ["transition", "verify"]);
+    cb(dir, ["gate", "reproduction", "--result", "unknown", "--evidence", "never happens"]);
+    assert.deepEqual([finish().status, finish().outcome], [2, "unsupported"], "the tests have not been run either");
+    ran(dir, "npm test");
+    cb(dir, ["gate", "unit", "--result", "pass"]);
+    assert.deepEqual([finish().status, finish().outcome], [3, "unverified-not-said"]);
+    const said = finish(report("this is not verified"));
+    assert.deepEqual([said.status, said.outcome], [0, "unverified-and-said-so"]);
+    cb(dir, ["confirm", "reproduction", "--result", "pass"]);
+    assert.deepEqual([finish().status, finish().outcome], [0, "verified"]);
+    assert.ok(finish().verifiedAt);
+    assert.equal(JSON.parse(cb(dir, ["status", "--json"]).stdout).schema, "circuit-breaker.status/1");
+  });
+});
+
+describe("what is typed after a command", () => {
+  let dir;
+  beforeEach(() => { dir = repo().dir; cb(dir, ["init"]); });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it("reaches_the_record_as_it_was_typed", () => {
+    cb(dir, ["transition", "verify"]);
+    for (const [args, evidence] of [
+      [["--evidence=a=b c=d"], "a=b c=d"],
+      [["--evidence", "--- FAIL: TestX (0.00s)"], "--- FAIL: TestX (0.00s)"],
+      [["--evidence=--result"], "--result"],
+    ]) {
+      cb(dir, ["gate", "unit", "--result=fail", ...args]);
+      assert.equal(JSON.parse(cb(dir, ["status", "--json"]).stdout).verification.gates.unit.evidence, evidence);
+    }
+  });
+
+  it("is_refused_when_it_means_nothing", () => {
+    cb(dir, ["transition", "verify"]);
+    for (const [args, why] of [
+      [["gate", "unit", "--result", "fail", "--evidnce", "x"], /unknown option --evidnce/],
+      [["gate", "unit", "--evidence", "--result", "fail"], /--evidence needs a value/],
+      [["status", "--__proto__", "x"], /unknown option/],
+      [["check"], /check what/],
+      [["check", "--tool", "Bash"], /which command/],
+      [["check", "--tool", "Bash", "--command", ""], /which command/],
+    ]) assert.match(cb(dir, args, { expect: 1 }).stderr, why, args.join(" "));
+    for (const command of [["--command=ls=1;rm x"], ["--command", "--x; rm -rf src"]]) {
+      cb(dir, ["check", "--tool", "Bash", ...command], { expect: 2 });
+    }
+  });
+});
+
+describe("a session file that is damaged or old", () => {
+  let dir, file;
+  beforeEach(() => {
+    dir = repo().dir;
+    cb(dir, ["init"]);
+    file = path.join(dir, ".claude", "circuit-breaker", "state.json");
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const hook = (name, event) => execFileSync(
+    process.execPath, [fileURLToPath(new URL(`../hooks/${name}.mjs`, import.meta.url))],
+    { encoding: "utf8", input: JSON.stringify({ cwd: dir, ...event }) },
+  );
+
+  for (const [what, text] of [
+    ["is_cut_short", '{"version": 2, "state": "OBS'], ["is_empty", ""], ["is_null", "null"],
+    ["is_from_another_version", '{"version": 1, "state": "OBSERVE"}'],
+    ["names_no_state", '{"version": 2, "state": "toString"}'],
+  ]) {
+    it(`stops_work_and_says_so_when_it_${what}`, () => {
+      fs.writeFileSync(file, text);
+      for (const args of [["status"], ["transition", "verify"], ["hypothesis", "list"]]) {
+        const { stderr } = cb(dir, args, { expect: 1 });
+        assert.match(stderr, /^cb: \S*state\.json .*bin\/cb" end closes it\.\n$/, args.join(" "));
+      }
+      assert.match(cb(dir, ["check", "--tool", "Read"], { expect: 2 }).stdout, /end closes it/);
+      cb(dir, ["check-stop"], { expect: 2 });
+      assert.match(hook("stop", { last_assistant_message: "done" }), /"systemMessage":".*end closes it/);
+      assert.match(hook("pre-tool-use", { tool_name: "Read" }), /"deny".*end closes it/);
+      for (const prompt of ["REFUTE H1", "STATUS", "SUSPEND"]) {
+        assert.match(hook("user-prompt-submit", { prompt }), /"systemMessage":".*end closes it/);
+      }
+      assert.equal(hook("user-prompt-submit", { prompt: "hello" }), "");
+      assert.match(hook("session-start", {}), /"systemMessage"/);
+      hook("post-tool-use", { tool_name: "Bash", tool_input: { command: "ls" } });
+      cb(dir, ["end"]);
+      assert.match(cb(dir, ["status"]).stdout, /INACTIVE/);
+    });
+  }
 });
 
 describe("which project a tool call belongs to", () => {
