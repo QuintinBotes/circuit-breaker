@@ -14,8 +14,9 @@ import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 // A developer's global git hooks would otherwise run on every commit these tests make.
-process.env.GIT_CONFIG_GLOBAL = os.devNull;
-process.env.GIT_CONFIG_SYSTEM = os.devNull;
+// Spelled this way on Windows too: Git there cannot open Node's os.devNull.
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+process.env.GIT_CONFIG_SYSTEM = "/dev/null";
 
 const CB = fileURLToPath(new URL("../bin/cb", import.meta.url));
 
