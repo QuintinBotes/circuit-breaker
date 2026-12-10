@@ -764,7 +764,7 @@ describe("the tree fingerprint, which could not fail before", () => {
     // At roughly 32 MB of changed content `git diff HEAD` overflowed the output buffer,
     // the error was swallowed, and the empty string it returned is exactly what a clean
     // tree produces. A dirty tree hashed identically to a clean one and a stale
-    // verification passed the Stop gate. The diff is streamed through a file now.
+    // verification passed the Stop gate.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cb-big-"));
     try {
       const git = (...args) =>
@@ -798,6 +798,74 @@ describe("the tree fingerprint, which could not fail before", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("verified work", () => {
+  let dir, git;
+  beforeEach(() => {
+    ({ dir, git } = repo());
+    cb(dir, ["init"]);
+    for (const [file, text] of [["source.txt", "fixed\n"], ["é.js", "new\n"], ["run.sh", "new\n"]]) {
+      fs.writeFileSync(path.join(dir, file), text);
+    }
+    cb(dir, ["transition", "verify"]);
+    cb(dir, ["gate", "reproduction", "--result", "pass", "--evidence", "ok"]);
+    cb(dir, ["gate", "unit", "--result", "pass", "--evidence", "ok"]);
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it("is_still_verified_once_it_is_committed", () => {
+    const may = (command) => judge(JSON.parse(cb(dir, ["status", "--json"]).stdout), { tool: "Bash", command, root: dir }).allow;
+    const commits = ["git add -A", "git commit -m fix"];
+    for (const command of commits) assert.equal(may(command), false, "nothing has been verified yet");
+    cb(dir, ["transition", "done"]);
+    for (const command of commits) assert.ok(may(command), command);
+    for (const command of ["git commit -m x && rm source.txt", "git checkout .", "git commit -m x > f", "git push"]) {
+      assert.equal(may(command), false, command);
+    }
+    git("add", "source.txt");
+    cb(dir, ["check-stop"]);
+    git("add", "-A");
+    git("commit", "-qm", "fix");
+    assert.match(cb(dir, ["check-stop"]).stdout, /verified against the current tree/);
+    git("commit", "-q", "--amend", "-m", "fix, reworded");
+    cb(dir, ["check-stop"]);
+  });
+
+  for (const [change, how] of [
+    ["an_edit", () => fs.writeFileSync(path.join(dir, "source.txt"), "other\n")],
+    ["an_edit_to_a_file_named_in_another_language", () => fs.writeFileSync(path.join(dir, "é.js"), "other\n")],
+    ["a_deletion", () => fs.unlinkSync(path.join(dir, "source.txt"))],
+    ["undoing_the_fix", () => git("checkout", "-q", "source.txt")],
+  ]) {
+    it(`is_stale_after_${change}_committed_or_not`, () => {
+      how();
+      assert.match(cb(dir, ["check-stop"], { expect: 2 }).stdout, /stale/);
+      git("add", "-A");
+      git("commit", "-qm", "after");
+      assert.match(cb(dir, ["check-stop"], { expect: 2 }).stdout, /stale/);
+    });
+  }
+
+  it("is_not_verified_while_any_gate_says_it_failed", () => {
+    cb(dir, ["gate", "integration", "--result", "fail", "--evidence", "broken"]);
+    assert.match(cb(dir, ["check-stop"], { expect: 2 }).stdout, /integration .* is fail/);
+    assert.match(cb(dir, ["transition", "done"], { expect: 1 }).stderr, /integration .* is fail/);
+    cb(dir, ["gate", "integration", "--result", "unknown", "--evidence", "no database here"]);
+    assert.match(cb(dir, ["check-stop"]).stdout, /unknown: integration/);
+    assert.match(cb(dir, ["status"]).stdout, /VERIFICATION: 3 gates.*integration unknown/);
+    cb(dir, ["transition", "done"]);
+  });
+
+  it("is_not_done_before_the_gates_say_so", () => {
+    cb(dir, ["transition", "hypothesize"]);
+    cb(dir, ["transition", "observe"]);
+    cb(dir, ["transition", "verify"]);
+    assert.match(cb(dir, ["transition", "done"], { expect: 1 }).stderr, /reproduction .* is not recorded/);
+    cb(dir, ["gate", "reproduction", "--result", "unknown", "--evidence", "never happened in 40 rounds"]);
+    cb(dir, ["gate", "unit", "--result", "pass", "--evidence", "ok"]);
+    cb(dir, ["transition", "done"]);
   });
 });
 
