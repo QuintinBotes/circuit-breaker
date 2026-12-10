@@ -10,12 +10,16 @@ unset CLAUDE_PROJECT_DIR
 D=$(mktemp -d)
 trap 'cd / && rm -rf "$D"' EXIT
 cd "$D" || exit 1
+# On Windows, node needs C:/... where bash says /tmp/...
+command -v cygpath > /dev/null && D=$(cygpath -m "$D")
 git init -q && git config user.email a@b.c && git config user.name a
 printf 'let cache = new Map()\n' > app.js && git add -A && git commit -qm first || exit 1
 
 failed=0
 cb() { node "$PLUGIN/bin/cb" "$@"; }
-hook() { printf '%s' "$2" | node "$H/$1"; }
+# A hook that crashes says nothing on stdout, which is also how it allows. Claude Code lets
+# the tool run either way, so a crash is marked here or it would pass for a decision.
+hook() { printf '%s' "$2" | node "$H/$1" || echo "CRASHED: $1"; }
 
 # expect <what> <pattern> <output>: the output has to contain the pattern.
 expect() {
@@ -31,17 +35,29 @@ silent() {
 must() { "$@" > /dev/null || { echo "FAIL  setup: $*"; failed=1; }; }
 
 tool() { printf '{"tool_name":"%s","tool_input":{"file_path":"app.js"},"cwd":"%s"}' "$1" "$D"; }
+bash_tool() { printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"tool_response":{"stdout":"12 passed","stderr":"","interrupted":false},"cwd":"%s"}' "$1" "$D"; }
+prompt() { printf '{"prompt":"%s","cwd":"%s"}' "$1" "$D"; }
 REPORT='STATE: PATCH\nOBSERVATIONS: the cache grows\nHYPOTHESES: H1\nDISCONFIRMING TEST: ./bench\nRESULT: supports\nNEXT ACTION: verify\nBLOCKED BY: nothing'
-stop_event() { printf '{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"%s","cwd":"%s"}' "$REPORT" "$D"; }
+stop_event() { printf '{"hook_event_name":"Stop","stop_hook_active":'"${1:-false}"',"last_assistant_message":"%s","cwd":"%s"}' "$REPORT" "$D"; }
+
+silent "with no session, an edit is permitted" "$(hook pre-tool-use.mjs "$(tool Write)")"
+expect "the start of a session says where the CLI is" 'bin/cb' "$(hook session-start.mjs "{\"cwd\":\"$D\"}")"
 
 must cb init
 out=$(hook pre-tool-use.mjs "$(tool Write)")
 expect "an edit, straight away, is denied" '"permissionDecision":"deny"' "$out"
 expect "and says which state denied it" 'OBSERVE' "$out"
 
+expect "so is a command that writes" '"permissionDecision":"deny"' "$(hook pre-tool-use.mjs "$(bash_tool 'rm app.js')")"
+silent "a command that reads is not" "$(hook pre-tool-use.mjs "$(bash_tool 'cat app.js')")"
+expect "a protocol word is answered" 'STATE: OBSERVE' "$(hook user-prompt-submit.mjs "$(prompt "STATUS")")"
+silent "and a sentence is not" "$(hook user-prompt-submit.mjs "$(prompt "what is the status of this")")"
+
 must cb hypothesis add --claim "the cache is never evicted" --because "memory grows with request count" --falsifier "memory is flat with eviction disabled" --blames self
 must cb transition hypothesize
 must cb transition experiment
+expect "a run in EXPERIMENT is recorded" 'that run is recorded' "$(hook post-tool-use.mjs "$(bash_tool 'npm test')")"
+expect "in the ledger" '12 passed' "$(cb status --json)"
 must cb experiment record --hypothesis H1 --command "node bench.js" --exit 0 --classification supports
 must cb hypothesis confirm H1
 must cb transition patch --hypothesis H1
@@ -51,6 +67,9 @@ printf 'let cache = new Map()\n// evicted\n' > app.js
 out=$(hook stop.mjs "$(stop_event)")
 expect "finishing without verifying is blocked" '"decision":"block"' "$out"
 expect "and says what is missing" 'no verification has been recorded' "$out"
+
+out=$(hook stop.mjs "$(stop_event true)")
+expect "the second time running it says so instead of blocking" 'stopping with the verification unmet' "$out"
 
 must cb transition verify
 must cb gate reproduction --result pass --evidence "./repro exits 0"
@@ -81,5 +100,15 @@ expect "somebody else stops the session" 'interrupted in PATCH; H2 is interrupte
 out=$(hook pre-tool-use.mjs "$(tool Read)")
 expect "and the next tool call is told" 'this session was interrupted in PATCH' "$out"
 silent "once" "$(hook pre-tool-use.mjs "$(tool Read)")"
+
+
+# What hooks.json names has to exist, or the hook is a crash Claude Code ignores.
+for script in $(grep -o 'hooks/[a-z-]*\.mjs' "$H/hooks.json" | sort -u); do
+  if [ -f "$PLUGIN/$script" ]; then echo "ok    hooks.json: $script exists"
+  else echo "FAIL  hooks.json names $script, which does not exist"; failed=1; fi
+done
+for event in PreToolUse PostToolUse UserPromptSubmit Stop SessionStart; do
+  expect "hooks.json registers $event" "\"$event\"" "$(cat "$H/hooks.json")"
+done
 
 exit "$failed"
