@@ -1021,6 +1021,27 @@ describe("who a hypothesis blames", () => {
     assert.equal(state.hypotheses[0].blames, "self");
   });
 
+  it("names_a_session_for_as_long_as_it_is_open_and_the_next_one_differently", () => {
+    const id = () => JSON.parse(cb(dir, ["status", "--json"]).stdout).id;
+    const first = id();
+    assert.match(first, /^[0-9a-f-]{36}$/);
+    cb(dir, [...HYPOTHESIS]);
+    cb(dir, ["transition", "hypothesize"]);
+    assert.equal(id(), first);
+    cb(dir, ["end"]);
+    assert.equal(id(), null, "no session is open");
+    cb(dir, ["init"]);
+    assert.match(id(), /^[0-9a-f-]{36}$/);
+    assert.notEqual(id(), first);
+  });
+
+  it("does_not_make_up_an_id_for_a_session_opened_before_there_were_any", () => {
+    const file = `${dir}/.claude/circuit-breaker/state.json`;
+    const { id, ...older } = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(file, JSON.stringify(older));
+    assert.equal(JSON.parse(cb(dir, ["status", "--json"]).stdout).id, null);
+  });
+
   it("speaks_version_two_and_says_what_to_do_about_version_one", () => {
     const file = `${dir}/.claude/circuit-breaker/state.json`;
     const state = JSON.parse(fs.readFileSync(file, "utf8"));
