@@ -314,6 +314,7 @@ agents/skeptic.md   the falsification contract
 skills/             investigate, systems-cost-model, refute, verify
 evals/              four cases built from real failures
 test/               real git repositories, the real CLI, no mocks
+scripts/            hosts-check.sh, which asks Claude Code, Codex and Muse if they accept it
 ```
 
 `npm test` runs 75 tests against temporary git repositories driving `bin/cb` as a process,
