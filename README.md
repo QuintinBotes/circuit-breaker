@@ -34,6 +34,10 @@ invocation by a `SessionStart` hook and uses it unprompted. For your own shell:
 cb() { node "$(claude plugin list --json | jq -r '.[] | select(.id | startswith("circuit-breaker@")) | .installPath')/bin/cb" "$@"; }
 ```
 
+`cb status --json` prints the session for another tool to read. Its `id` is written by
+`cb init` and stays the same until `cb end`, so what one session recorded can be told from
+the next. It is `null` when no session is open, and in a session opened before there were ids.
+
 ### Updating
 
 Claude Code does not poll the repository:
